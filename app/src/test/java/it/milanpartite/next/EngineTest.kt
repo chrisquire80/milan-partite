@@ -14,6 +14,14 @@ class EngineTest {
         assertEquals(emptyList<Change>(),changes(null,first))
         assertEquals(emptyList<Change>(),changes(first.copy(status="FT"),first.copy(status="FT")))
     }
+    @Test fun fallbackCannotRegressScore(){
+        val delayed=first.copy(id="other",source="two",homeGoals=0,minute=5)
+        assertTrue(isProviderRegression(first,delayed))
+        assertTrue(changes(first,delayed).isEmpty())
+        assertFalse(isProviderRegression(first,first.copy(id="other",source="two",homeGoals=2,minute=20)))
+        assertFalse(isProviderRegression(first,first.copy(homeGoals=0)))
+        assertTrue(isProviderRegression(first.copy(status="FT"),first.copy(source="two",status="2H")))
+    }
     @Test fun quota(){assertTrue(refreshSeconds(5,"2H")>refreshSeconds(90,"2H"));assertTrue(refreshSeconds(5,"ET")>60)}
     @Test fun roundTrip(){assertEquals(first,Match.fromJson(first.json()));assertNull(Match.fromJson(first.copy(homeGoals=null).json()).homeGoals)}
     @Test fun parseFootball(){

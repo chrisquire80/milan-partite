@@ -88,15 +88,20 @@ object Repository {
             for(provider in list){
                 try {
                     val tracked=old.active?:old.next?.takeIf{it.kickoff<=now+15*60_000}
-                    val (rows,remaining)=if(fast&&tracked!=null)provider.live(tracked) else provider.schedule()
+                    val (received,remaining)=if(fast&&tracked!=null)provider.live(tracked) else provider.schedule()
+                    val rows=received.filterNot{after->isProviderRegression(old.matches.firstOrNull{equivalent(it,after)},after)}
                     if(rows.isEmpty()&&old.matches.isNotEmpty()){message="Nessun dato aggiornato da ${provider.name}";continue}
+                    if(tracked?.live==true&&rows.none{equivalent(tracked,it)}){
+                        message="La fonte ${provider.name} non conferma ancora la partita live"
+                        continue
+                    }
                     if(provider.name=="API-Football"&&remaining!=null){store.remaining=remaining;if(remaining==0)store.cooldown=nextUtcDay()}
                     // Replace equivalent fixtures, preserve cache from competitions absent in secondary source.
                     val retained=old.matches.filter{a->rows.none{b->equivalent(a,b)} && a.kickoff>now-120L*86400000 && !(a.live&&(a.kickoff<now-6*3600000 || rows.any{it.live}))}
                     val merged=(rows+retained).sortedBy{it.kickoff}
                     val fresh=Snapshot(merged,now,provider.name,store.remaining,message)
                     store.snapshot=fresh
-                    val alerts=rows.flatMap{after->
+                    val alerts=rows.filter{it.kickoff in (now-6*3600000)..(now+15*60000)}.flatMap{after->
                         val before=old.matches.firstOrNull{equivalent(it,after)}
                         changes(before,after).map{after to it}
                     }

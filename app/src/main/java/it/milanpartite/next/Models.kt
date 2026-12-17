@@ -28,8 +28,21 @@ fun sameTeam(a:String,b:String):Boolean {
     if(x.isBlank()||y.isBlank()) return false
     return x==y || (x.length>=4 && y.startsWith("$x ")) || (y.length>=4 && x.startsWith("$y "))
 }
-fun equivalent(a:Match,b:Match)= a.id==b.id && a.source==b.source || 
-    (kotlin.math.abs(a.kickoff-b.kickoff)<=Duration.ofMinutes(90).toMillis() && sameTeam(a.home,b.home)&&sameTeam(a.away,b.away))
+fun equivalent(a:Match,b:Match)=sameTeam(a.home,b.home)&&sameTeam(a.away,b.away) &&
+    ((a.id.isNotBlank()&&a.id==b.id&&a.source==b.source) ||
+        (a.kickoff>0&&b.kickoff>0&&kotlin.math.abs(a.kickoff-b.kickoff)<=Duration.ofMinutes(90).toMillis()))
+// Do not turn a delayed alternative feed into a false VAR cancellation or reopen a completed match.
+fun isProviderRegression(before:Match?,after:Match):Boolean {
+    if(before==null||!equivalent(before,after))return false
+    if(before.finished&&!after.finished&&after.status !in setOf("CANC","ABD"))return true
+    if(before.source==after.source)return false
+    if(before.live&&after.scheduled)return true
+    if(before.minute!=null&&after.minute!=null&&after.minute<before.minute&&!after.finished)return true
+    val known=before.homeGoals!=null&&before.awayGoals!=null
+    if(known&&after.live&&(after.homeGoals==null||after.awayGoals==null))return true
+    return known&&after.homeGoals!=null&&after.awayGoals!=null&&
+        (after.homeGoals<before.homeGoals!!||after.awayGoals<before.awayGoals!!)
+}
 fun JSONObject.intOrNull(k:String)= if (!has(k)||isNull(k)) null else optInt(k)
 fun JSONArray.objects()=(0 until length()).mapNotNull{optJSONObject(it)}
 fun epoch(s:String)=runCatching{ Instant.parse(s).toEpochMilli() }.getOrDefault(0L)
@@ -50,7 +63,7 @@ data class Snapshot(val matches:List<Match> = emptyList(),val updated:Long=0,val
 }
 enum class Change{GOAL,CORRECTION,FINAL}
 fun changes(before:Match?,after:Match):List<Change>{
-    if(before==null||!equivalent(before,after)||before.finished)return emptyList()
+    if(before==null||!equivalent(before,after)||before.finished||isProviderRegression(before,after))return emptyList()
     val result=mutableListOf<Change>()
     if(before.homeGoals!=null&&before.awayGoals!=null&&after.homeGoals!=null&&after.awayGoals!=null&&(after.live||after.finished)){
         if(after.homeGoals<before.homeGoals||after.awayGoals<before.awayGoals)result+=Change.CORRECTION
