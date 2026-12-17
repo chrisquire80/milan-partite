@@ -74,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.persistent == 'true'
         with:
-          name: milan-partite-2.0.10-test
+          name: milan-partite-2.0.11-test
           path: app/build/outputs/apk/debug/*.apk
       - name: Remove test signing material
         if: always()
