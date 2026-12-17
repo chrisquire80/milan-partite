@@ -66,7 +66,11 @@ jobs:
       - run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon
       - name: Verify APK signature
         if: steps.signing.outputs.persistent == 'true'
-        run: apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+        shell: bash
+        run: |
+          certs="$(apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk)"
+          printf '%s\n' "$certs"
+          printf '%s\n' "$certs" | grep -Fx 'Signer #1 certificate SHA-256 digest: cbedb64950e3f9bf0ee29d9b138dccece76e5e00defe4aa718063580c19f1fe8'
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.persistent == 'true'
         with:
