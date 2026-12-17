@@ -23,6 +23,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,12 +47,13 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val Red=Color(0xFFE5293D)
+private val Red=Color(0xFFEE3346)
 private val Bg=Color(0xFF0D0E11)
 private val Panel=Color(0xFF181A20)
 private val Line=Color(0xFF292C34)
 private val Muted=Color(0xFF9CA3B1)
 private val Green=Color(0xFF6DDEA3)
+private val Gold=Color(0xFFF0B56D)
 private val White=Color(0xFFF4F4F6)
 private val CardShape=RoundedCornerShape(18.dp)
 fun formatDate(time:Long)=if(time<=0)"Data da definire" else Instant.ofEpochMilli(time).atZone(ZoneId.of("Europe/Rome")).format(DateTimeFormatter.ofPattern("EEE d MMM · HH:mm",Locale.ITALIAN))
@@ -148,12 +151,23 @@ private fun MilanApp(activity:MainActivity){
         }
     }){pad->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(horizontal=16.dp).padding(top=14.dp,bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            val chosen=selected
+            val chosen=selected?.let{original->snap.matches.firstOrNull{equivalent(it,original)}?:original}
             if(chosen!=null){
-                DetailView(activity,chosen,noSpoiler&&!revealed,onReveal={revealed=true},onCalendar={calendar(chosen)})
+                DetailView(activity,chosen,noSpoiler&&!revealed&&!chosen.scheduled,onReveal={revealed=true},onCalendar={calendar(chosen)})
             }else when(tab){
                 "Home"->{
-                    if(noSpoiler)Row(verticalAlignment=Alignment.CenterVertically){Text("No Spoiler attivo",color=Red,modifier=Modifier.weight(1f));TextButton(onClick={revealed=!revealed}){Text(if(revealed)"Nascondi" else "Mostra risultati")}}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){
+                            Text("Match center",fontSize=25.sp,fontWeight=FontWeight.Black,color=White)
+                        }
+                        Surface(onClick={spoiler(!noSpoiler)},shape=RoundedCornerShape(12.dp),color=if(noSpoiler)Red.copy(alpha=.15f) else Panel,border=BorderStroke(1.dp,if(noSpoiler)Red else Line)){
+                            Row(Modifier.padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                Icon(Icons.Default.Lock,null,tint=if(noSpoiler)Red else Muted,modifier=Modifier.size(16.dp))
+                                Text(if(noSpoiler)"No spoiler ON" else "No spoiler",color=if(noSpoiler)White else Muted,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    if(noSpoiler)Row(verticalAlignment=Alignment.CenterVertically){Text("Risultati e classifica nascosti",color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={revealed=!revealed}){Text(if(revealed)"Nascondi" else "Mostra risultati")}}
                     val main=snap.active?:snap.next?:snap.recent
                     if(main!=null){
                         Heading(if(main.live)"In diretta" else if(main.scheduled)"Prossima partita" else "Ultima partita")
@@ -165,17 +179,21 @@ private fun MilanApp(activity:MainActivity){
                         Button(onClick={monitor()},modifier=Modifier.weight(1f)){Text("Segui live")}
                         OutlinedButton(onClick={activity.stopService(Intent(activity,MatchPollService::class.java));message="Monitoraggio terminato"},modifier=Modifier.weight(1f)){Text("Ferma")}
                     }
-                    DataStatus(snap,store.remaining)
+                    if(!noSpoiler||revealed)RecentForm(snap.matches)
                     snap.next?.takeIf{it!=main}?.let{Heading("Prossima partita");MatchCard(it,noSpoiler&&!revealed,{selected=it});OutlinedButton(onClick={calendar(it)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}}
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Heading("Ultimi risultati",Modifier.weight(1f))
                         TextButton(onClick={tab="Partite"}){Text("Vedi tutte");Icon(Icons.Default.KeyboardArrowRight,null,modifier=Modifier.size(18.dp))}
                     }
                     snap.matches.filter{it.finished}.sortedByDescending{it.kickoff}.take(4).forEach{m->MatchCard(m,noSpoiler&&!revealed,{selected=m;revealed=false})}
+                    DataStatus(snap,store.remaining)
                 }
                 "Partite"->{
                     Heading("Calendario")
                     var filter by remember{mutableStateOf("Tutte")}
+                    var competition by remember{mutableStateOf("")}
+                    val competitions=snap.matches.map{it.competition}.filter{it.isNotBlank()}.distinct().sorted()
+                    if(competition.isNotEmpty()&&competition !in competitions)LaunchedEffect(competition,competitions){competition=""}
                     Row(Modifier.fillMaxWidth().background(Panel,RoundedCornerShape(14.dp)).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                         listOf("Tutte","Prossime","Giocate").forEach{f->
                             Surface(onClick={filter=f},modifier=Modifier.weight(1f),shape=RoundedCornerShape(10.dp),color=if(filter==f)Red.copy(alpha=.16f) else Color.Transparent){
@@ -184,7 +202,12 @@ private fun MilanApp(activity:MainActivity){
                         }
                     }
                     if(noSpoiler)TextButton(onClick={revealed=!revealed}){Text(if(revealed)"Nascondi" else "Mostra risultati")}
-                    val rows=when(filter){"Prossime"->snap.matches.filter{it.scheduled||it.live}.sortedBy{it.kickoff};"Giocate"->snap.matches.filter{it.finished}.sortedByDescending{it.kickoff};else->snap.matches.filter{it.scheduled||it.live}.sortedBy{it.kickoff}+snap.matches.filterNot{it.scheduled||it.live}.sortedByDescending{it.kickoff}}
+                    if(competitions.size>1)Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                        FilterChip(selected=competition.isEmpty(),onClick={competition=""},label={Text("Tutti i tornei")})
+                        competitions.forEach{league->FilterChip(selected=competition==league,onClick={competition=league},label={Text(league)})}
+                    }
+                    val matches=snap.matches.filter{competition.isEmpty()||it.competition==competition}
+                    val rows=when(filter){"Prossime"->matches.filter{it.scheduled||it.live}.sortedBy{it.kickoff};"Giocate"->matches.filter{it.finished}.sortedByDescending{it.kickoff};else->matches.filter{it.scheduled||it.live}.sortedBy{it.kickoff}+matches.filterNot{it.scheduled||it.live}.sortedByDescending{it.kickoff}}
                     if(rows.isEmpty())Text("Nessuna partita disponibile.",color=Muted)
                     if(filter=="Tutte"){
                         val upcoming=rows.filter{it.scheduled||it.live};val played=rows.filterNot{it.scheduled||it.live}
@@ -253,6 +276,45 @@ private fun MilanApp(activity:MainActivity){
         else Text(letters,fontWeight=FontWeight.Black,color=hue,fontSize=(size*.34).sp)
     }
 }
+private fun resultForMilan(m:Match):String?{
+    if(!m.finished||m.status=="PEN")return null
+    val home=m.homeGoals?:return null;val away=m.awayGoals?:return null
+    val diff=when{sameTeam(m.home,"AC Milan")->home-away;sameTeam(m.away,"AC Milan")->away-home;else->return null}
+    return when{diff>0->"V";diff<0->"P";else->"N"}
+}
+private fun resultColor(result:String)=when(result){"V"->Green;"P"->Red;else->Gold}
+@Composable private fun RecentForm(matches:List<Match>){
+    val form=matches.filter{it.finished}.sortedByDescending{it.kickoff}.take(5).mapNotNull{resultForMilan(it)}.asReversed()
+    if(form.isEmpty())return
+    Column(Modifier.fillMaxWidth().background(Panel,CardShape).border(1.dp,Line,CardShape).padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text("Forma recente",fontWeight=FontWeight.Bold,fontSize=15.sp,color=White)
+                Text("${form.size} esiti disponibili · ordine cronologico",fontSize=11.sp,color=Muted)
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                form.forEach{result->
+                    val color=resultColor(result)
+                    Box(Modifier.size(29.dp).background(color.copy(alpha=.16f),RoundedCornerShape(8.dp)).border(1.dp,color.copy(alpha=.4f),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
+                        Text(result,color=color,fontWeight=FontWeight.Black,fontSize=13.sp)
+                    }
+                }
+            }
+        }
+        Text("${form.count{it=="V"}} vittorie  ·  ${form.count{it=="N"}} pareggi  ·  ${form.count{it=="P"}} sconfitte",fontSize=11.sp,color=Muted)
+    }
+}
+@Composable private fun KickoffCountdown(kickoff:Long){
+    var now by remember(kickoff){mutableLongStateOf(System.currentTimeMillis())}
+    LaunchedEffect(kickoff){while(isActive){now=System.currentTimeMillis();delay(30000)}}
+    val minutes=(kickoff-now).coerceAtLeast(0L)/60000
+    if(kickoff<=0||minutes<=0)return
+    val days=minutes/1440;val hours=minutes%1440/60;val mins=minutes%60
+    Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.22f),RoundedCornerShape(12.dp)).padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+        Text("Al calcio d'inizio",modifier=Modifier.weight(1f),fontSize=11.sp,color=Muted)
+        Text(if(days>0)"${days}g ${hours}h ${mins}m" else "${hours}h ${mins}m",color=Gold,fontWeight=FontWeight.Black,fontSize=17.sp)
+    }
+}
 private fun matchDay(time:Long)=if(time<=0)"Data da definire" else Instant.ofEpochMilli(time).atZone(ZoneId.of("Europe/Rome")).format(DateTimeFormatter.ofPattern("EEE d MMM",Locale.ITALIAN))
 private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(time).atZone(ZoneId.of("Europe/Rome")).format(DateTimeFormatter.ofPattern("HH:mm",Locale.ITALIAN))
 @Composable private fun StatusPill(label:String,color:Color=Muted){
@@ -293,7 +355,10 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         Column(Modifier.padding(if(hero)18.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(if(hero)16.dp else 8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text(m.competition,Modifier.weight(1f),color=if(hero)White else Muted,fontSize=12.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                StatusPill(badge,if(m.live&&!concealed)Red else if(hero&&m.scheduled)Color(0xFFF0B56D) else Muted)
+                val result=if(!concealed&&!hero)resultForMilan(m) else null
+                if(result!=null)StatusPill(result,resultColor(result))
+                Spacer(Modifier.width(4.dp))
+                StatusPill(badge,if(m.live&&!concealed)Red else if(hero&&m.scheduled)Gold else Muted)
             }
             if(hero){
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -308,6 +373,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                         TeamBadge(m.away,64);Text(m.away,fontSize=15.sp,color=White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
                 }
+                if(m.scheduled&&m.kickoff>0)KickoffCountdown(m.kickoff)
                 if(m.venue.isNotBlank()||m.tv.isNotBlank())Text(listOf(m.venue,m.tv.takeIf{it.isNotBlank()}?.let{"TV · $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)
                 if(interactive){
                     HorizontalDivider(color=Color.White.copy(alpha=.10f))
@@ -345,14 +411,26 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
     if(error.isNotBlank())Text(error,color=Red)
     if(!loading) when(page){
         0->Section("Cronaca"){if(detail.events.isEmpty())Text("Cronaca non disponibile dalla fonte.",color=Muted);detail.events.asReversed().forEach{e->Row(verticalAlignment=Alignment.Top){Box(Modifier.width(47.dp).background(Red.copy(alpha=.12f),RoundedCornerShape(8.dp)).padding(vertical=7.dp),contentAlignment=Alignment.Center){Text("${e.minute}'",color=Red,fontSize=12.sp,fontWeight=FontWeight.Bold)};Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(listOf(e.type,e.player).filter{it.isNotBlank()}.joinToString(" · "),fontWeight=FontWeight.SemiBold,fontSize=14.sp);Text(listOf(e.team,e.detail).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)}};HorizontalDivider(color=Line)}}
-        1->Section("Statistiche"){if(detail.stats.isEmpty())Text("Statistiche non disponibili.",color=Muted);detail.stats.forEach{st->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(st.home,fontWeight=FontWeight.Bold);Text(st.label,color=Muted,fontSize=13.sp);Text(st.away,fontWeight=FontWeight.Bold)};val a=st.home.removeSuffix("%").toFloatOrNull();val b=st.away.removeSuffix("%").toFloatOrNull();if(a!=null&&b!=null&&a+b>0){LinearProgressIndicator(progress={a/(a+b)},modifier=Modifier.fillMaxWidth(),color=Red,trackColor=Color(0xFF566478))}}}
+        1->Section("Statistiche"){if(detail.stats.isEmpty())Text("Statistiche non disponibili.",color=Muted);detail.stats.forEach{st->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(st.home,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp));Text(st.label,color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f).padding(horizontal=6.dp),textAlign=TextAlign.Center);Text(st.away,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp),textAlign=TextAlign.End)};val a=st.home.removeSuffix("%").toFloatOrNull();val b=st.away.removeSuffix("%").toFloatOrNull();if(a!=null&&b!=null&&a+b>0){LinearProgressIndicator(progress={a/(a+b)},modifier=Modifier.fillMaxWidth(),color=Red,trackColor=Color(0xFF566478))}}}
         else->{if(detail.lineups.isEmpty())Section("Formazioni"){Text("Formazioni non ancora disponibili.",color=Muted)};detail.lineups.forEach{l->Section(listOf(l.team,l.formation).filter{it.isNotBlank()}.joinToString(" · ")){Text("Titolari",fontWeight=FontWeight.Bold);Pitch(l);l.starters.forEach{Text(it)};if(l.substitutes.isNotEmpty()){HorizontalDivider();Text("Panchina",fontWeight=FontWeight.Bold);l.substitutes.forEach{Text(it,color=Muted)}}}}}
     }
 }
 @Composable private fun Pitch(l:TeamLineup){
     val rows=l.positioned.mapNotNull{p->p.grid.substringBefore(":").toIntOrNull()?.let{it to p}}.groupBy({it.first},{it.second})
     if(rows.isEmpty())return
-    Column(Modifier.fillMaxWidth().background(Color(0xFF17432E),RoundedCornerShape(14.dp)).padding(8.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF17432E))){
+        Canvas(Modifier.matchParentSize()){
+            val w=size.width;val h=size.height;val inset=10.dp.toPx();val mark=Color.White.copy(alpha=.22f);val sw=1.2.dp.toPx()
+            for(i in 0..7){if(i%2==0)drawRect(Color.White.copy(alpha=.025f),Offset(0f,i*h/8),Size(w,h/8))}
+            if(w>2*inset&&h>2*inset){
+                drawRect(mark,Offset(inset,inset),Size(w-2*inset,h-2*inset),style=Stroke(sw))
+                drawLine(mark,Offset(inset,h/2),Offset(w-inset,h/2),strokeWidth=sw)
+                drawCircle(mark,radius=minOf(w,h)*.12f,center=Offset(w/2,h/2),style=Stroke(sw))
+                drawRect(mark,Offset(w*.23f,inset),Size(w*.54f,h*.14f),style=Stroke(sw))
+                drawRect(mark,Offset(w*.23f,h-inset-h*.14f),Size(w*.54f,h*.14f),style=Stroke(sw))
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(22.dp)){
         rows.toSortedMap(compareByDescending{it}).values.forEach{players->
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
                 players.sortedBy{it.grid.substringAfter(":").toIntOrNull()?:0}.forEach{p->
@@ -362,6 +440,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                     }
                 }
             }
+        }
         }
     }
 }
