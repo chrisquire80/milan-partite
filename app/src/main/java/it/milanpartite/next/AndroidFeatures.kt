@@ -30,7 +30,7 @@ object Notifications{
         val hidden=Store(c).noSpoiler
         val title=if(hidden)"Milan Partite · No Spoiler" else if(m!=null)"${m.home} ${m.score} ${m.away}" else "Monitoraggio partita"
         val body=if(hidden)"Risultato nascosto" else if(stale)"Connessione assente · ultimo dato noto" else if(m!=null)"${m.competition} · ${m.minute?.let{"$it'"}?:m.status}" else "In attesa del calcio d'inizio"
-        val b=NotificationCompat.Builder(c,"live").setSmallIcon(R.drawable.ic_milan).setContentTitle(title).setContentText(body)
+        val b=NotificationCompat.Builder(c,"live").setSmallIcon(R.drawable.ic_milan_notification).setContentTitle(title).setContentText(body)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(open(c))
             .setVisibility(if(hidden)NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .addAction(0,"Termina",PendingIntent.getService(c,9,Intent(c,MatchPollService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE))
@@ -45,12 +45,12 @@ object Notifications{
         channels(c)
         val title=when(change){Change.GOAL->"Gol!";Change.CORRECTION->"Risultato rettificato";Change.FINAL->"Fine partita"}
         val id=("${m.home}:${m.away}:${m.kickoff}:${m.score}:$change").hashCode()
-        c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events").setSmallIcon(R.drawable.ic_milan).setContentTitle(title).setContentText(text(m,change)).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change))).setContentIntent(open(c)).setAutoCancel(true).build())
+        c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events").setSmallIcon(R.drawable.ic_milan_notification).setContentTitle(title).setContentText(text(m,change)).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change))).setContentIntent(open(c)).setAutoCancel(true).build())
     }
     fun reminder(c:Context,title:String){
         if(!allowed(c)||!Store(c).reminderEnabled)return
         channels(c)
-        c.getSystemService(NotificationManager::class.java).notify(4202,NotificationCompat.Builder(c,"reminders").setSmallIcon(R.drawable.ic_milan).setContentTitle("Il Milan sta per giocare").setContentText(title).setContentIntent(open(c)).setAutoCancel(true).build())
+        c.getSystemService(NotificationManager::class.java).notify(4202,NotificationCompat.Builder(c,"reminders").setSmallIcon(R.drawable.ic_milan_notification).setContentTitle("Il Milan sta per giocare").setContentText(title).setContentIntent(open(c)).setAutoCancel(true).build())
     }
 }
 class MatchPollService:Service(){
