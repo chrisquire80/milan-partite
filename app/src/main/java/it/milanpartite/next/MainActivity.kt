@@ -146,7 +146,7 @@ private fun MilanApp(activity:MainActivity){
         Column(Modifier.fillMaxWidth().background(Bg).statusBarsPadding()){
             Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
                 if(selected!=null)IconButton(onClick={selected=null;revealed=false}){Icon(Icons.Default.ArrowBack,"Indietro",tint=White)}
-                else Image(painterResource(R.drawable.ic_milan),contentDescription=null,modifier=Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
+                else Image(painterResource(R.drawable.ic_diavolo_app),contentDescription=null,modifier=Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)){
                     Text(if(selected==null)"Milan Partite" else "Dettaglio partita",fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
@@ -304,7 +304,7 @@ private fun MilanApp(activity:MainActivity){
     val letters=if(words.isEmpty())team.take(2).uppercase() else if(words.size==1)words.first().take(3).uppercase() else words.take(2).joinToString(""){it.take(1)}.uppercase()
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((size/4).dp)).background(if(milan)Color(0xFF202027) else hue.copy(alpha=.12f)).border(1.dp,if(milan)Red.copy(alpha=.7f) else hue.copy(alpha=.25f),RoundedCornerShape((size/4).dp)),contentAlignment=Alignment.Center){
         if(crest!=null)Image(crest!!.asImageBitmap(),contentDescription="Stemma $team",modifier=Modifier.fillMaxSize(.79f),contentScale=ContentScale.Fit)
-        else if(milan)Image(painterResource(R.drawable.ic_milan),null,modifier=Modifier.fillMaxSize(.88f))
+        else if(milan)Image(painterResource(R.drawable.ic_diavolo_app),null,modifier=Modifier.fillMaxSize(.88f))
         else Text(letters,fontWeight=FontWeight.Black,color=hue,fontSize=(size*.34).sp)
     }
 }
