@@ -10,6 +10,7 @@ val signingProps = Properties().apply { if (signingFile != null) File(signingFil
 android {
     namespace = "it.milanpartite.next"
     compileSdk = 36
+    buildToolsVersion = "36.0.0"
     defaultConfig {
         applicationId = "it.milanpartite.next"
         minSdk = 26
