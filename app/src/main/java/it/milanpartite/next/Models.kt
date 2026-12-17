@@ -81,3 +81,12 @@ fun refreshSeconds(remaining:Int?,status:String?):Long=when{
     remaining<60->120
     else->95
 }
+
+/** Display rounded-up minutes so an ongoing countdown never reads zero before kickoff. */
+fun widgetCountdown(delta:Long):String {
+    val total=(delta.coerceAtLeast(0L)+59999L)/60000L
+    val days=total/1440
+    val hours=(total%1440)/60
+    val minutes=total%60
+    return if(days>0) "${days}g ${hours}h ${minutes}m" else "${hours}h ${minutes}m"
+}

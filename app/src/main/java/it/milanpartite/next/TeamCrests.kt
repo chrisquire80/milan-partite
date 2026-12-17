@@ -23,6 +23,7 @@ object TeamCrests {
         "verona" to 504,"hellas verona" to 504)
     fun idFor(name:String)=known[normalize(name)]
     private val memory=LruCache<Int,Bitmap>(40)
+    fun cached(id:Int):Bitmap?=memory.get(id)
     private val mutex=Mutex()
     private val failed=mutableMapOf<Int,Long>()
     private fun decode(bytes:ByteArray):Bitmap?{

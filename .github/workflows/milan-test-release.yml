@@ -1,4 +1,4 @@
-name: Publish Milan 2.0.8 test APK
+name: Publish Milan 2.0.9 test APK
 on:
   workflow_run:
     workflows: ['Milan Android build']
@@ -16,13 +16,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
       SOURCE_RUN: ${{ github.event.workflow_run.id }}
-      TAG: android-v2.0.8-test
+      TAG: android-v2.0.9-test
     steps:
       - name: Check signed artifact availability
         id: artifact
         shell: bash
         run: |
-          count=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '[.artifacts[] | select(.name == "milan-partite-2.0.8-test" and .expired == false)] | length')
+          count=$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" --jq '[.artifacts[] | select(.name == "milan-partite-2.0.9-test" and .expired == false)] | length')
           if [ "$count" = 1 ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; fi
       - name: Verify tested commit and download APK
         if: steps.artifact.outputs.ready == 'true' 
@@ -30,11 +30,11 @@ jobs:
         run: |
           test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .head_sha)" = "$SOURCE_SHA"
           test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .conclusion)" = success
-          gh run download "$SOURCE_RUN" --name milan-partite-2.0.8-test --dir apk
+          gh run download "$SOURCE_RUN" --name milan-partite-2.0.9-test --dir apk
           test -f apk/app-debug.apk
-          mv apk/app-debug.apk apk/milan-partite-2.0.8-test.apk
+          mv apk/app-debug.apk apk/milan-partite-2.0.9-test.apk
           cd apk
-          sha256sum milan-partite-2.0.8-test.apk > SHA256SUMS.txt
+          sha256sum milan-partite-2.0.9-test.apk > SHA256SUMS.txt
       - name: Publish prerelease without changing latest stable release
         if: steps.artifact.outputs.ready == 'true' 
         shell: bash
@@ -43,7 +43,7 @@ jobs:
             echo "Test release already exists; no files overwritten."
             exit 0
           fi
-          gh release create "$TAG" apk/milan-partite-2.0.8-test.apk apk/SHA256SUMS.txt \
+          gh release create "$TAG" apk/milan-partite-2.0.9-test.apk apk/SHA256SUMS.txt \
             --target "$SOURCE_SHA" --prerelease --latest=false \
-            --title "Milan Partite 2.0.8 – APK di collaudo" \
+            --title "Milan Partite 2.0.9 – APK di collaudo" \
             --notes "Build di prova Android nativa, package it.milanpartite.next.test. Installazione separata dalla 1.x. Firma persistente per il canale di collaudo. Aggiornamento interno con verifica del pacchetto e firma. La prima migrazione dalla firma debug temporanea richiede reinstallazione. Questa prerelease non sostituisce la release stabile 1.0.5."

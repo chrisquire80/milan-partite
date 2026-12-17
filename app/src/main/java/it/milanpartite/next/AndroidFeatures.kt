@@ -150,6 +150,26 @@ class WidgetRefreshWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
         }
     }
 }
+/** Crest loading is independent of football API quota and never runs on a widget broadcast thread. */
+class WidgetCrestWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
+    override suspend fun doWork():Result{
+        val s=Store(applicationContext).snapshot
+        val m=s.active?:s.next?:s.recent
+        if(m!=null){
+            listOf(MatchWidget.crestId(m.home,m.homeLogoId),MatchWidget.crestId(m.away,m.awayLogoId))
+                .filter{it>0}.distinct().forEach{TeamCrests.load(applicationContext,it)}
+        }
+        MatchWidget.refresh(applicationContext,requestCrests=false)
+        return Result.success()
+    }
+    companion object{
+        fun request(c:Context){
+            val req=OneTimeWorkRequestBuilder<WidgetCrestWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+            WorkManager.getInstance(c).enqueueUniqueWork("milan-widget-crests",ExistingWorkPolicy.KEEP,req)
+        }
+    }
+}
 class MatchWidget:AppWidgetProvider(){
     override fun onUpdate(c:Context,manager:AppWidgetManager,ids:IntArray){refresh(c);WidgetRefreshWorker.request(c)}
     override fun onAppWidgetOptionsChanged(c:Context,manager:AppWidgetManager,appWidgetId:Int,newOptions:Bundle){refresh(c)}
@@ -159,39 +179,65 @@ class MatchWidget:AppWidgetProvider(){
             if(m!=null)i.putExtra("milan_target","match:${m.id}")
             return PendingIntent.getActivity(c,44,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        fun refresh(c:Context){
+        fun crestId(name:String,id:Int)=id.takeIf{it>0}?:TeamCrests.idFor(name)?:0
+        private fun badge(v:RemoteViews,team:String,id:Int,logo:Int,fallback:Int,name:Int){
+            val bitmap=if(id>0)TeamCrests.cached(id) else null
+            val small=bitmap?.let{
+                val scale=minOf(1f,128f/maxOf(it.width,it.height))
+                if(scale==1f)it else android.graphics.Bitmap.createScaledBitmap(it,(it.width*scale).toInt().coerceAtLeast(1),(it.height*scale).toInt().coerceAtLeast(1),true)
+            }
+            v.setViewVisibility(logo,if(small!=null)android.view.View.VISIBLE else android.view.View.GONE)
+            v.setViewVisibility(fallback,if(small==null)android.view.View.VISIBLE else android.view.View.GONE)
+            if(small!=null)v.setImageViewBitmap(logo,small)
+            v.setTextViewText(fallback,normalize(team).take(3).uppercase().ifBlank{"—"})
+            v.setTextViewText(name,team.ifBlank{"—"})
+        }
+        fun refresh(c:Context,requestCrests:Boolean=true){
             val manager=AppWidgetManager.getInstance(c)
             val ids=manager.getAppWidgetIds(ComponentName(c,MatchWidget::class.java))
             if(ids.isEmpty())return
             val store=Store(c);val snap=store.snapshot;val m=snap.active?:snap.next?:snap.recent
             val now=System.currentTimeMillis()
-            val delta=if(m?.scheduled==true)m.kickoff-now else 0L
-            val hidden=store.noSpoiler&&m?.scheduled!=true
+            val delta=if(m?.scheduled==true&&m.kickoff>0)m.kickoff-now else 0L
+            val hidden=store.noSpoiler&&m!=null&&!m.scheduled
             if(delta>0&&m!=null)WidgetRefreshWorker.atKickoff(c,m.kickoff)
+            val hid=crestId(m?.home.orEmpty(),m?.homeLogoId?:0)
+            val aid=crestId(m?.away.orEmpty(),m?.awayLogoId?:0)
+            if(requestCrests&&listOf(hid,aid).any{it>0&&TeamCrests.cached(it)==null})WidgetCrestWorker.request(c)
             val refresh=PendingIntent.getBroadcast(c,45,Intent(c,WidgetRefreshReceiver::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             for(id in ids){
-                val views=RemoteViews(c.packageName,R.layout.match_widget)
                 val compact=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,110)<105
-                val count=delta>0&&delta<24*3600000L
-                val title=if(m==null)"Nessuna partita" else "${m.home} – ${m.away}"
-                views.setTextViewText(R.id.widget_title,title)
-                views.setTextViewText(R.id.widget_status,when{hidden->"NO SPOILER";m?.live==true->m.minute?.let{"LIVE · $it’"}?:"LIVE";m?.finished==true->"FINALE";m?.scheduled==true->"PROSSIMA";else->"PARTITE"})
-                views.setTextColor(R.id.widget_status,android.graphics.Color.parseColor(if(m?.live==true&&!hidden)"#FF3650" else "#F0B56D"))
+                val views=RemoteViews(c.packageName,if(compact)R.layout.match_widget_compact else R.layout.match_widget)
+                val count=delta>0&&delta<86400000L
+                val status=when{
+                    hidden->"NO SPOILER"
+                    m?.live==true->if(m.status=="HT")"INTERVALLO" else m.minute?.let{"● LIVE · $it'"}?:"● LIVE"
+                    m?.finished==true->"FINALE"
+                    m?.scheduled==true&&delta<=0->"IN ATTESA"
+                    m?.scheduled==true&&compact->java.time.Instant.ofEpochMilli(m.kickoff).atZone(java.time.ZoneId.of("Europe/Rome")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
+                    m?.scheduled==true->"AL CALCIO D'INIZIO"
+                    else->"MILAN PARTITE"
+                }
+                val accent=android.graphics.Color.parseColor(if(m?.live==true&&!hidden)"#FF526A" else if(m?.scheduled==true)"#FFB567" else "#DDD7DE")
+                views.setTextViewText(R.id.widget_status,status)
+                views.setTextColor(R.id.widget_status,accent)
+                views.setTextColor(R.id.widget_score,if(m?.scheduled==true)accent else android.graphics.Color.WHITE)
                 views.setViewVisibility(R.id.widget_countdown,if(count)android.view.View.VISIBLE else android.view.View.GONE)
                 views.setViewVisibility(R.id.widget_score,if(count)android.view.View.GONE else android.view.View.VISIBLE)
                 views.setChronometerCountDown(R.id.widget_countdown,true)
-                views.setChronometer(R.id.widget_countdown,android.os.SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),"Tra %s",count)
+                views.setChronometer(R.id.widget_countdown,android.os.SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),null,count)
                 val score=when{
                     hidden->"•• – ••"
                     m==null->"—"
                     m.live||m.finished->m.score
-                    delta>=24*3600000L->{val hours=delta/3600000L;"Tra ${hours/24}g ${hours%24}h"}
-                    m.scheduled&&delta<=0->"In attesa del live"
+                    delta>0->widgetCountdown(delta)
+                    m.scheduled->"—"
                     else->"—"
                 }
                 views.setTextViewText(R.id.widget_score,score)
-                views.setTextViewText(R.id.widget_detail,when{hidden->"Tocca per i dettagli";m==null->"Configura una fonte dati";m.live->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
-                views.setViewVisibility(R.id.widget_detail,if(compact)android.view.View.GONE else android.view.View.VISIBLE)
+                badge(views,m?.home.orEmpty(),hid,R.id.widget_home_logo,R.id.widget_home_fallback,R.id.widget_home_name)
+                badge(views,m?.away.orEmpty(),aid,R.id.widget_away_logo,R.id.widget_away_fallback,R.id.widget_away_name)
+                views.setTextViewText(R.id.widget_detail,when{m==null->"Nessuna partita disponibile";m.live&&!hidden->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
                 views.setOnClickPendingIntent(R.id.widget_root,openMatch(c,m))
                 views.setOnClickPendingIntent(R.id.widget_refresh,refresh)
                 manager.updateAppWidget(id,views)

@@ -4,6 +4,12 @@ import org.junit.Test
 import org.json.JSONObject
 
 class EngineTest {
+    @Test fun widgetCountdownMinutes(){
+        assertEquals("1g 19h 13m",widgetCountdown((24+19)*3600000L+13*60000L))
+        assertEquals("0h 1m",widgetCountdown(1000L))
+        assertEquals("0h 0m",widgetCountdown(-1000L))
+        assertEquals("1g 0h 0m",widgetCountdown(86400000L))
+    }
     private val first=Match("one","Test",1000000,"AC Milan","AS Roma",1,0,"1H",15,source="one")
     @Test fun crossProviderIdentity(){assertTrue(equivalent(first,first.copy(id="other",source="two",home="Milan",away="Roma")));assertFalse(equivalent(first,first.copy(away="Torino")))}
     @Test fun goalsAndCorrections(){
