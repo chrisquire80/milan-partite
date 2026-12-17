@@ -127,20 +127,74 @@ class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
         }
     }
 }
-class MatchWidget:AppWidgetProvider(){
-    override fun onUpdate(c:Context,manager:AppWidgetManager,ids:IntArray){refresh(c)}
+class WidgetRefreshReceiver:BroadcastReceiver(){
+    override fun onReceive(c:Context,i:Intent){
+        MatchWidget.refresh(c)
+        WidgetRefreshWorker.request(c)
+    }
+}
+class WidgetRefreshWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
+    override suspend fun doWork():Result{
+        try{Repository.refresh(applicationContext,force=true)}catch(e:CancellationException){throw e}catch(_:Exception){}
+        MatchWidget.refresh(applicationContext)
+        return Result.success()
+    }
     companion object{
+        private fun work(delay:Long=0)=OneTimeWorkRequestBuilder<WidgetRefreshWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInitialDelay(delay.coerceAtLeast(0L),TimeUnit.MILLISECONDS).build()
+        fun request(c:Context)=WorkManager.getInstance(c).enqueueUniqueWork("milan-widget-refresh",ExistingWorkPolicy.KEEP,work())
+        fun atKickoff(c:Context,kickoff:Long){
+            val delta=kickoff-System.currentTimeMillis()
+            if(delta>0)WorkManager.getInstance(c).enqueueUniqueWork("milan-widget-kickoff-$kickoff",ExistingWorkPolicy.KEEP,work(delta))
+        }
+    }
+}
+class MatchWidget:AppWidgetProvider(){
+    override fun onUpdate(c:Context,manager:AppWidgetManager,ids:IntArray){refresh(c);WidgetRefreshWorker.request(c)}
+    override fun onAppWidgetOptionsChanged(c:Context,manager:AppWidgetManager,appWidgetId:Int,newOptions:Bundle){refresh(c)}
+    companion object{
+        private fun openMatch(c:Context,m:Match?):PendingIntent{
+            val i=Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if(m!=null)i.putExtra("milan_target","match:${m.id}")
+            return PendingIntent.getActivity(c,44,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
         fun refresh(c:Context){
             val manager=AppWidgetManager.getInstance(c)
             val ids=manager.getAppWidgetIds(ComponentName(c,MatchWidget::class.java))
+            if(ids.isEmpty())return
             val store=Store(c);val snap=store.snapshot;val m=snap.active?:snap.next?:snap.recent
+            val now=System.currentTimeMillis()
+            val delta=if(m?.scheduled==true)m.kickoff-now else 0L
+            val hidden=store.noSpoiler&&m?.scheduled!=true
+            if(delta>0&&m!=null)WidgetRefreshWorker.atKickoff(c,m.kickoff)
+            val refresh=PendingIntent.getBroadcast(c,45,Intent(c,WidgetRefreshReceiver::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             for(id in ids){
                 val views=RemoteViews(c.packageName,R.layout.match_widget)
-                views.setTextViewText(R.id.widget_title,when{m==null->"Nessuna partita";store.noSpoiler->"${m.home} – ${m.away}";m.live||m.finished->"${m.home} ${m.score} ${m.away}";else->"${m.home} – ${m.away}"})
-                views.setTextViewText(R.id.widget_status,when{store.noSpoiler->"NO SPOILER";m?.live==true->m.minute?.let{"LIVE · $it’"}?:"LIVE";m?.finished==true->"FINALE";m?.scheduled==true->"PROSSIMA";else->"PARTITE"})
-                views.setTextColor(R.id.widget_status,android.graphics.Color.parseColor(if(m?.live==true&&!store.noSpoiler)"#FF3650" else "#F0B56D"))
-                views.setTextViewText(R.id.widget_detail,when{store.noSpoiler->"Apri l'app per i dettagli";m==null->"Configura una fonte dati";m.live->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
-                views.setOnClickPendingIntent(R.id.widget_root,Notifications.open(c));manager.updateAppWidget(id,views)
+                val compact=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,110)<105
+                val count=delta>0&&delta<24*3600000L
+                val title=if(m==null)"Nessuna partita" else "${m.home} – ${m.away}"
+                views.setTextViewText(R.id.widget_title,title)
+                views.setTextViewText(R.id.widget_status,when{hidden->"NO SPOILER";m?.live==true->m.minute?.let{"LIVE · $it’"}?:"LIVE";m?.finished==true->"FINALE";m?.scheduled==true->"PROSSIMA";else->"PARTITE"})
+                views.setTextColor(R.id.widget_status,android.graphics.Color.parseColor(if(m?.live==true&&!hidden)"#FF3650" else "#F0B56D"))
+                views.setViewVisibility(R.id.widget_countdown,if(count)android.view.View.VISIBLE else android.view.View.GONE)
+                views.setViewVisibility(R.id.widget_score,if(count)android.view.View.GONE else android.view.View.VISIBLE)
+                views.setChronometerCountDown(R.id.widget_countdown,true)
+                views.setChronometer(R.id.widget_countdown,SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),"Tra %s",count)
+                val score=when{
+                    hidden->"•• – ••"
+                    m==null->"—"
+                    m.live||m.finished->m.score
+                    delta>=24*3600000L->{val hours=delta/3600000L;"Tra ${hours/24}g ${hours%24}h"}
+                    m.scheduled&&delta<=0->"In attesa del live"
+                    else->"—"
+                }
+                views.setTextViewText(R.id.widget_score,score)
+                views.setTextViewText(R.id.widget_detail,when{hidden->"Tocca per i dettagli";m==null->"Configura una fonte dati";m.live->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
+                views.setViewVisibility(R.id.widget_detail,if(compact)android.view.View.GONE else android.view.View.VISIBLE)
+                views.setOnClickPendingIntent(R.id.widget_root,openMatch(c,m))
+                views.setOnClickPendingIntent(R.id.widget_refresh,refresh)
+                manager.updateAppWidget(id,views)
             }
         }
     }

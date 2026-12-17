@@ -63,9 +63,16 @@ fun formatDate(time:Long)=if(time<=0)"Data da definire" else Instant.ofEpochMill
 private fun localStatus(m:Match)=when{m.live->m.minute?.let{"$it' · "+if(m.status=="HT")"Intervallo" else "Live"}?:"Diretta";m.finished->"Finale";m.scheduled->formatDate(m.kickoff);m.status=="PST"->"Rinviata";m.status=="CANC"->"Annullata";else->m.status}
 
 class MainActivity:ComponentActivity(){
+    var launchTarget by mutableStateOf<String?>(null)
+        private set
+    fun consumeTarget(){launchTarget=null}
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent);setIntent(intent);launchTarget=intent.getStringExtra("milan_target")
+    }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge()
-        Notifications.channels(this);SyncWorker.schedule(this)
+        launchTarget=intent.getStringExtra("milan_target")
+        Notifications.channels(this);SyncWorker.schedule(this);UpdateWorker.schedule(this)
         setContent{
             MaterialTheme(colorScheme=darkColorScheme(primary=Red,onPrimary=Color.White,background=Bg,surface=Panel,onSurface=White,onSurfaceVariant=Muted,secondary=Color(0xFFF2A5AE),outline=Line,surfaceVariant=Panel,primaryContainer=Color(0xFF41202A),onPrimaryContainer=White)){
                 MilanApp(this)
@@ -77,6 +84,7 @@ class MainActivity:ComponentActivity(){
 @Composable
 private fun MilanApp(activity:MainActivity){
     val store=remember{Store(activity)}
+    var pendingUpdate by remember{mutableStateOf(UpdateMonitor.cached(activity))}
     var snap by remember{mutableStateOf(store.snapshot)}
     var tab by remember{mutableStateOf("Home")}
     var selected by remember{mutableStateOf<Match?>(null)}
@@ -120,7 +128,17 @@ private fun MilanApp(activity:MainActivity){
     BackHandler(selected!=null){selected=null;revealed=false}
     LaunchedEffect(Unit){
         refresh()
-        while(isActive){delay(10000);if(!busy){val cached=store.snapshot;if(cached.updated>snap.updated)snap=cached}}
+        launch{runCatching{UpdateMonitor.check(activity,force=false)}}
+        while(isActive){delay(3000);pendingUpdate=UpdateMonitor.cached(activity);if(!busy){val cached=store.snapshot;if(cached.updated>snap.updated)snap=cached}}
+    }
+    LaunchedEffect(activity.launchTarget){
+        val target=activity.launchTarget?:return@LaunchedEffect
+        if(target=="updates"){selected=null;tab="Altro";revealed=false}
+        else if(target.startsWith("match:")){
+            tab="Home";revealed=false
+            selected=store.snapshot.matches.firstOrNull{it.id==target.removePrefix("match:")}
+        }
+        activity.consumeTarget()
     }
     LaunchedEffect(message){if(message.isNotBlank()){snackbar.showSnackbar(message);message=""}}
     val scroll=remember(tab,selected?.id){ScrollState(0)}
@@ -159,6 +177,11 @@ private fun MilanApp(activity:MainActivity){
                 DetailView(activity,chosen,noSpoiler&&!revealed&&!chosen.scheduled,onReveal={revealed=true},onCalendar={calendar(chosen)})
             }else when(tab){
                 "Home"->{
+                    pendingUpdate?.let{u->
+                        Surface(onClick={tab="Altro"},shape=RoundedCornerShape(12.dp),color=Green.copy(alpha=.10f),border=BorderStroke(1.dp,Green.copy(alpha=.4f)),modifier=Modifier.fillMaxWidth()){
+                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Refresh,null,tint=Green,modifier=Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Text("Aggiornamento ${u.version} disponibile",color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp,modifier=Modifier.weight(1f));Icon(Icons.Default.KeyboardArrowRight,null,tint=Green)}
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f)){
                             Text(when{snap.active!=null->"In diretta";snap.next!=null->"Prossima partita";snap.recent!=null->"Ultima partita";else->"Match center"},fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
@@ -507,30 +530,24 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
     val scope=rememberCoroutineScope()
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{c.contentResolver.openOutputStream(uri)!!.use{it.write(s.backup().toString(2).toByteArray())}}.onSuccess{notify("Backup salvato senza segreti")}.onFailure{notify("Backup non riuscito")}}
     val restore=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val content=c.contentResolver.openInputStream(uri)!!.use{val b=ByteArray(65537);val out=java.io.ByteArrayOutputStream();while(out.size()<b.size){val n=it.read(b,0,minOf(8192,b.size-out.size()));if(n<0)break;out.write(b,0,n)};require(out.size()<=65536);out.toByteArray()};s.restore(JSONObject(content.toString(Charsets.UTF_8)));onRestored()}.onSuccess{notify("Preferenze ripristinate")}.onFailure{notify("File di backup non valido")}}
-    Section("Fonti dati"){
-        Text("LiveScore MCP · attivo automaticamente",color=Green)
-        OutlinedButton(onClick={c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://football-mania.com/team/ac-milan-11938")))}){Text("Fonte dati Football Mania")}
-        OutlinedTextField(api,{api=it},label={Text("Chiave API-Football")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-        OutlinedTextField(secondary,{secondary=it},label={Text("Token alternativo football-data.org")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-        OutlinedTextField(feed,{feed=it},label={Text("Feed HTTPS autorizzato (opzionale)")},singleLine=true,modifier=Modifier.fillMaxWidth())
-        Text("Calendario e classifica: LiveScore MCP (football-mania.com), senza chiave. API-Football è opzionale per la diretta; con Free non viene richiesta la stagione intera.",color=Muted,fontSize=13.sp)
-        Button(onClick={if(feed.isNotBlank()&&!feed.startsWith("https://"))notify("Il feed deve usare HTTPS")else runCatching{
-            val changed=api.trim()!=s.secret("football");s.setSecret("football",api.trim());s.setSecret("secondary",secondary.trim());s.feed=feed.trim();if(changed){s.cooldown=0;s.remaining=null}
-        }.onSuccess{notify("Fonti salvate");onSaved()}.onFailure{notify("Impossibile salvare credenziali")}},modifier=Modifier.fillMaxWidth()){Text("Salva e aggiorna")}
-        OutlinedButton(onClick={scope.launch{try{
-            if(api.isBlank()){notify("Inserisci la chiave API-Football");return@launch}
-            notify(withContext(Dispatchers.IO){ApiFootball(api.trim()).testKey()})
-        }catch(e:Exception){if(e is CancellationException)throw e;notify(if(e is ApiFailure)e.message.orEmpty() else "Verifica chiave non riuscita")}}},modifier=Modifier.fillMaxWidth()){Text("Verifica chiave API")}
-    }
-    var available by remember{mutableStateOf<AppUpdate?>(null)}
+    var available by remember{mutableStateOf(UpdateMonitor.cached(c))}
+    var autoCheck by remember{mutableStateOf(UpdateMonitor.enabled(c))}
+    var lastCheck by remember{mutableLongStateOf(UpdateMonitor.lastSuccess(c))}
     var downloaded by remember{mutableStateOf<java.io.File?>(null)}
     var updating by remember{mutableStateOf(false)}
+    LaunchedEffect(Unit){while(isActive){delay(3000);if(!updating){available=UpdateMonitor.cached(c);lastCheck=UpdateMonitor.lastSuccess(c)}}}
     Section("Aggiornamenti"){
         Text("Versione ${BuildConfig.VERSION_NAME}")
+        Toggle("Controllo automatico",autoCheck){enabled->
+            autoCheck=enabled;UpdateMonitor.setEnabled(c,enabled)
+            if(enabled)UpdateWorker.schedule(c) else UpdateWorker.cancel(c)
+        }
+        Text(if(lastCheck>0)"Ultimo controllo · ${formatDate(lastCheck)}" else "Non ancora controllato",color=Muted,fontSize=12.sp)
+        Text("Controllo all’avvio e periodico, senza download automatico.",color=Muted,fontSize=12.sp)
         Button(onClick={scope.launch{
             updating=true
             try{
-                downloaded=null;available=withContext(Dispatchers.IO){AppUpdates.check()}
+                downloaded=null;available=UpdateMonitor.check(c,force=true);lastCheck=UpdateMonitor.lastSuccess(c)
                 if(available==null)notify("Stai già utilizzando l’ultima versione del tuo canale")
             }catch(e:Exception){if(e is CancellationException)throw e;notify("Controllo aggiornamento non riuscito")}
             finally{updating=false}
@@ -552,6 +569,21 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Scarica e installa")}
         }
         Text("Il controllo include le versioni di collaudo compatibili. Il file viene verificato prima dell’installazione; Android chiederà conferma.",color=Muted,fontSize=13.sp)
+    }
+    Section("Fonti dati"){
+        Text("LiveScore MCP · attivo automaticamente",color=Green)
+        OutlinedButton(onClick={c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://football-mania.com/team/ac-milan-11938")))}){Text("Fonte dati Football Mania")}
+        OutlinedTextField(api,{api=it},label={Text("Chiave API-Football")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(secondary,{secondary=it},label={Text("Token alternativo football-data.org")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(feed,{feed=it},label={Text("Feed HTTPS autorizzato (opzionale)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        Text("Calendario e classifica: LiveScore MCP (football-mania.com), senza chiave. API-Football è opzionale per la diretta; con Free non viene richiesta la stagione intera.",color=Muted,fontSize=13.sp)
+        Button(onClick={if(feed.isNotBlank()&&!feed.startsWith("https://"))notify("Il feed deve usare HTTPS")else runCatching{
+            val changed=api.trim()!=s.secret("football");s.setSecret("football",api.trim());s.setSecret("secondary",secondary.trim());s.feed=feed.trim();if(changed){s.cooldown=0;s.remaining=null}
+        }.onSuccess{notify("Fonti salvate");onSaved()}.onFailure{notify("Impossibile salvare credenziali")}},modifier=Modifier.fillMaxWidth()){Text("Salva e aggiorna")}
+        OutlinedButton(onClick={scope.launch{try{
+            if(api.isBlank()){notify("Inserisci la chiave API-Football");return@launch}
+            notify(withContext(Dispatchers.IO){ApiFootball(api.trim()).testKey()})
+        }catch(e:Exception){if(e is CancellationException)throw e;notify(if(e is ApiFailure)e.message.orEmpty() else "Verifica chiave non riuscita")}}},modifier=Modifier.fillMaxWidth()){Text("Verifica chiave API")}
     }
     Section("Backup impostazioni"){
         Text("Esportazione delle preferenze. Chiavi API, bot, chat ID e credenziali non vengono esportati.",color=Muted)
