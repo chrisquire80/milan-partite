@@ -180,7 +180,7 @@ class MatchWidget:AppWidgetProvider(){
                 views.setViewVisibility(R.id.widget_countdown,if(count)android.view.View.VISIBLE else android.view.View.GONE)
                 views.setViewVisibility(R.id.widget_score,if(count)android.view.View.GONE else android.view.View.VISIBLE)
                 views.setChronometerCountDown(R.id.widget_countdown,true)
-                views.setChronometer(R.id.widget_countdown,SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),"Tra %s",count)
+                views.setChronometer(R.id.widget_countdown,android.os.SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),"Tra %s",count)
                 val score=when{
                     hidden->"•• – ••"
                     m==null->"—"
