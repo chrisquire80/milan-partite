@@ -1,0 +1,70 @@
+package it.milanpartite.next
+
+import java.time.Instant
+import java.time.Duration
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Match(val id: String, val competition: String, val kickoff: Long, val home: String, val away: String,
+    val homeGoals: Int?, val awayGoals: Int?, val status: String, val minute: Int?, val venue: String = "", val tv: String = "",
+    val source: String = "", val leagueId: Int = 0, val season: Int = 0) {
+    val live get() = status in setOf("1H","2H","HT","ET","BT","P","LIVE","IN_PLAY","PAUSED")
+    val finished get() = status in setOf("FT","AET","PEN","FINISHED")
+    val scheduled get() = status in setOf("NS","TBD","SCHEDULED","TIMED")
+    val score get() = if (homeGoals != null && awayGoals != null) "$homeGoals – $awayGoals" else "—"
+    fun json() = JSONObject().put("id",id).put("competition",competition).put("kickoff",kickoff)
+        .put("home",home).put("away",away).put("h",homeGoals ?: JSONObject.NULL).put("a",awayGoals ?: JSONObject.NULL)
+        .put("status",status).put("minute",minute ?: JSONObject.NULL).put("venue",venue).put("tv",tv)
+        .put("source",source).put("league",leagueId).put("season",season)
+    companion object {
+        fun fromJson(o: JSONObject)=Match(o.getString("id"),o.optString("competition"),o.getLong("kickoff"),
+            o.optString("home"),o.optString("away"),o.intOrNull("h"),o.intOrNull("a"),o.optString("status"),
+            o.intOrNull("minute"),o.optString("venue"),o.optString("tv"),o.optString("source"),o.optInt("league"),o.optInt("season"))
+    }
+}
+fun normalize(s:String)=s.lowercase().replace(Regex("[^a-z0-9 ]")," ").split(Regex("\\s+")).filter { it.isNotBlank() && it !in setOf("fc","ac","as","ssc","us","calcio","club","football","cf") }.joinToString(" ")
+fun sameTeam(a:String,b:String):Boolean {
+    val x=normalize(a);val y=normalize(b)
+    if(x.isBlank()||y.isBlank()) return false
+    return x==y || (x.length>=4 && y.startsWith("$x ")) || (y.length>=4 && x.startsWith("$y "))
+}
+fun equivalent(a:Match,b:Match)= a.id==b.id && a.source==b.source || 
+    (kotlin.math.abs(a.kickoff-b.kickoff)<=Duration.ofMinutes(90).toMillis() && sameTeam(a.home,b.home)&&sameTeam(a.away,b.away))
+fun JSONObject.intOrNull(k:String)= if (!has(k)||isNull(k)) null else optInt(k)
+fun JSONArray.objects()=(0 until length()).mapNotNull{optJSONObject(it)}
+fun epoch(s:String)=runCatching{ Instant.parse(s).toEpochMilli() }.getOrDefault(0L)
+data class Event(val minute:String,val type:String,val player:String,val team:String,val detail:String="")
+data class ListedPlayer(val name:String,val number:Int?,val grid:String)
+data class TeamLineup(val team:String,val formation:String,val starters:List<String>,val substitutes:List<String>,val positioned:List<ListedPlayer> = emptyList())
+data class TeamStats(val label:String,val home:String,val away:String)
+data class MatchDetail(val events:List<Event> = emptyList(),val lineups:List<TeamLineup> = emptyList(),val stats:List<TeamStats> = emptyList())
+data class Standing(val rank:Int,val team:String,val played:Int,val difference:Int,val points:Int)
+data class Snapshot(val matches:List<Match> = emptyList(),val updated:Long=0,val source:String="",val remaining:Int?=null,val note:String="",val stale:Boolean=false) {
+    val active get()=matches.firstOrNull{it.live}
+    val next get()=matches.filter{it.scheduled && it.kickoff>=System.currentTimeMillis()-3600000}.minByOrNull{it.kickoff}
+    val recent get()=matches.filter{it.finished}.maxByOrNull{it.kickoff}
+    fun json()=JSONObject().put("matches",JSONArray(matches.map{it.json()})).put("updated",updated).put("source",source).put("remaining",remaining?:JSONObject.NULL)
+    companion object {
+        fun read(o:JSONObject)=Snapshot(o.getJSONArray("matches").objects().map{Match.fromJson(it)},o.optLong("updated"),o.optString("source"),o.intOrNull("remaining"))
+    }
+}
+enum class Change{GOAL,CORRECTION,FINAL}
+fun changes(before:Match?,after:Match):List<Change>{
+    if(before==null||!equivalent(before,after)||before.finished)return emptyList()
+    val result=mutableListOf<Change>()
+    if(before.homeGoals!=null&&before.awayGoals!=null&&after.homeGoals!=null&&after.awayGoals!=null&&(after.live||after.finished)){
+        if(after.homeGoals<before.homeGoals||after.awayGoals<before.awayGoals)result+=Change.CORRECTION
+        else if(after.homeGoals>before.homeGoals||after.awayGoals>before.awayGoals)result+=Change.GOAL
+    }
+    if(after.finished)result+=Change.FINAL
+    return result
+}
+fun refreshSeconds(remaining:Int?,status:String?):Long=when{
+    status !in setOf("1H","2H","HT","ET","BT","P","LIVE","IN_PLAY","PAUSED","WAITING")->300
+    status=="HT"->180
+    remaining==null->110
+    remaining<=10->240
+    remaining<30->160
+    remaining<60->120
+    else->95
+}

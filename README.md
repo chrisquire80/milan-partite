@@ -1,3 +1,24 @@
 # Milan Partite
 
-APK delle release di Milan Partite, per gli aggiornamenti dallapp.
+Milan Partite 2.0 è la ricostruzione Android nativa indipendente dalla versione 1.x. Le vecchie release restano disponibili. Il package di produzione è `it.milanpartite.next`; la build debug usa `it.milanpartite.next.test`. Nessuna sostituisce la vecchia app.
+
+## Build
+Android Studio / Gradle 8.13, Android SDK 36, Java 17 o 21.
+```sh
+gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+```
+Debug: APK installabile di test. Release: APK non firmato salvo configurazione esplicita, R8 e resource shrinking abilitati. Non caricare una release 2.x come latest finché non è stata firmata e verificata. La vecchia app non deve ricevere un APK incompatibile.
+
+## Configurazione
+- Inserire la propria chiave API-Football nelle impostazioni. La copertura delle stagioni dipende dal piano.
+- Opzionale: una chiave football-data.org, e/o URL HTTPS di un feed autorizzato con formato `{"matches":[...]}`. Il feed deve usare lo schema di Match.json in Models.kt; non invia chiavi API a terzi. Non è incluso un connettore LiveScore privato; nessun scraping. Le fonti secondarie possono avere dati in ritardo, copertura e dettagli limitati.
+- Telegram: creare un bot con BotFather, avviare la chat, inserire token e chat ID; salvare e fare test. Zepp deve essere configurato per inoltrare Telegram. Le chiavi sono cifrate con Android Keystore.
+- Segui live è un servizio in primo piano avviato dall'utente, durante la finestra partita. WorkManager aggiorna periodicamente il calendario; non garantisce aggiornamenti live a schermo spento senza il servizio attivo. I Live Updates richiedono l'approvazione del sistema. Il promemoria usa l'allarme esatto se autorizzato, altrimenti approssimativo.
+- No Spoiler nasconde il risultato, sospende gli eventi e chiude il servizio quando attivato. Si può riavviare il monitoraggio nascosto. Il widget apre l'app per mostrare il dato.
+- Backup JSON esporta solo preferenze non sensibili; le credenziali vanno reimmesse. Nessuna migrazione automatica dall'APK 1.x.
+
+## Firma stabile
+Generare un keystore su un proprio computer con Android Studio o `keytool`, salvare due copie cifrate offline, e NON inserirlo in GitHub o nel repository. Impostare la variabile MILAN_SIGNING_PROPERTIES sul percorso assoluto di un file privato contenente storeFile (percorso assoluto al keystore), storePassword, keyAlias, keyPassword. Eseguire assembleRelease e verificare la firma con apksigner. Il debug firmato con una chiave generata localmente è esclusivamente per collaudo; non è una firma di produzione. Non pubblicare password, token o keystore.
+
+## Limiti
+Nessun servizio cloud distribuito in questa versione; il monitoraggio remoto 24/7 richiederebbe provider e backend configurati. TV viene mostrato solo quando fornito dal feed autorizzato. Cronaca, formazioni testuali e statistiche vengono mostrate se realmente presenti; la classifica usa API-Football. Le notifiche e la compatibilità smartwatch richiedono test su dispositivo. La sezione aggiornamento cerca release 2.x stabili e rimanda alla pagina di release (nessuna installazione silenziosa).

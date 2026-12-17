@@ -1,0 +1,147 @@
+package it.milanpartite.next
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import java.security.KeyStore
+import org.json.JSONObject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class Store(context:Context){
+    private val p=context.applicationContext.getSharedPreferences("milan2",Context.MODE_PRIVATE)
+    var noSpoiler:Boolean get()=p.getBoolean("noSpoiler",false)
+        set(v){p.edit().putBoolean("noSpoiler",v).apply()}
+    var reminder:Int get()=p.getInt("reminder",30)
+        set(v){p.edit().putInt("reminder",v).apply()}
+    var reminderEnabled:Boolean get()=p.getBoolean("reminderEnabled",true)
+        set(v){p.edit().putBoolean("reminderEnabled",v).apply()}
+    var telegramEnabled:Boolean get()=p.getBoolean("telegramEnabled",false)
+        set(v){p.edit().putBoolean("telegramEnabled",v).apply()}
+    var goalEnabled:Boolean get()=p.getBoolean("goalEnabled",true)
+        set(v){p.edit().putBoolean("goalEnabled",v).apply()}
+    var feed:String get()=p.getString("feed","").orEmpty()
+        set(v){p.edit().putString("feed",v).apply()}
+    var chatId:String get()=p.getString("chatId","").orEmpty()
+        set(v){p.edit().putString("chatId",v).apply()}
+    var cooldown:Long get()=p.getLong("cooldown",0)
+        set(v){p.edit().putLong("cooldown",v).apply()}
+    var remaining:Int? get()=p.getInt("remaining",-1).takeIf{it>=0}
+        set(v){p.edit().putInt("remaining",v?:-1).apply()}
+    var snapshot:Snapshot get()=runCatching{Snapshot.read(JSONObject(p.getString("snapshot","{}")!!))}.getOrDefault(Snapshot())
+        set(v){p.edit().putString("snapshot",v.json().toString()).commit()}
+    private fun key():SecretKey {
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        val existing=ks.getKey("milan2.credentials",null) as? SecretKey
+        if(existing!=null)return existing
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
+            init(KeyGenParameterSpec.Builder("milan2.credentials",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+    }
+    fun secret(name:String):String=runCatching{
+        val value=p.getString("secure_$name",null)?:return ""
+        val parts=value.split(":"); val c=Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)))
+        c.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)).toString(Charsets.UTF_8)
+    }.getOrDefault("")
+    fun setSecret(name:String,v:String){
+        if(v.isBlank()){p.edit().remove("secure_$name").apply();return}
+        val c=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.ENCRYPT_MODE,key())}
+        val encrypted=Base64.encodeToString(c.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(c.doFinal(v.toByteArray()),Base64.NO_WRAP)
+        p.edit().putString("secure_$name",encrypted).apply()
+    }
+    fun backup()=JSONObject().put("schema",1).put("noSpoiler",noSpoiler).put("reminder",reminder).put("reminderEnabled",reminderEnabled).put("goalEnabled",goalEnabled)
+    fun restore(o:JSONObject){
+        require(o.optInt("schema")==1)
+        noSpoiler=o.optBoolean("noSpoiler");reminder=o.optInt("reminder",30).takeIf{it in listOf(15,30,60,120)}?:30
+        reminderEnabled=o.optBoolean("reminderEnabled",true);goalEnabled=o.optBoolean("goalEnabled",true)
+    }
+}
+object Repository {
+    private val lock=Mutex()
+    private var lastAttempt=0L
+    private val details=mutableMapOf<String,Pair<Long,MatchDetail>>()
+    private var tableCache:Pair<Long,List<Standing>>?=null
+    private fun providers(s:Store):List<Provider> = buildList{
+        val key=s.secret("football")
+        if(key.isNotBlank()&&System.currentTimeMillis()>=s.cooldown)add(ApiFootball(key){remaining-> if(remaining!=null){s.remaining=remaining;if(remaining==0)s.cooldown=nextUtcDay()}})
+        val fallback=s.secret("secondary")
+        if(fallback.isNotBlank())add(FootballData(fallback))
+        if(s.feed.startsWith("https://"))add(AuthorizedFeed(s.feed))
+    }
+    suspend fun refresh(context:Context,fast:Boolean=false,force:Boolean=false):Snapshot=withContext(Dispatchers.IO){
+        lock.withLock{
+            val store=Store(context);val old=store.snapshot;val now=System.currentTimeMillis()
+            val minAge=if(fast) refreshSeconds(store.remaining,old.active?.status?:"WAITING")*1000 else 60000L
+            if(old.updated>0 && now-old.updated<(if(force)60000L else minAge))return@withLock old
+            if(now-lastAttempt<15000L)return@withLock old.copy(note="Aggiornamento recente · attendi",stale=old.updated==0L)
+            lastAttempt=now
+            val list=providers(store);var message=""
+            for(provider in list){
+                try {
+                    val tracked=old.active?:old.next?.takeIf{it.kickoff<=now+15*60_000}
+                    val (rows,remaining)=if(fast&&tracked!=null)provider.live(tracked) else provider.schedule()
+                    if(rows.isEmpty()&&old.matches.isNotEmpty()){message="Nessun dato aggiornato da ${provider.name}";continue}
+                    if(provider.name=="API-Football"&&remaining!=null){store.remaining=remaining;if(remaining==0)store.cooldown=nextUtcDay()}
+                    // Replace equivalent fixtures, preserve cache from competitions absent in secondary source.
+                    val retained=old.matches.filter{a->rows.none{b->equivalent(a,b)} && a.kickoff>now-120L*86400000 && !(a.live&&(a.kickoff<now-6*3600000 || rows.any{it.live}))}
+                    val merged=(rows+retained).sortedBy{it.kickoff}
+                    val fresh=Snapshot(merged,now,provider.name,store.remaining,message)
+                    store.snapshot=fresh
+                    val alerts=rows.flatMap{after->
+                        val before=old.matches.firstOrNull{equivalent(it,after)}
+                        changes(before,after).map{after to it}
+                    }
+                    if(!store.noSpoiler&&store.goalEnabled) for((m,c) in alerts){
+                        Notifications.event(context,m,c)
+                        if(store.telegramEnabled) runCatching{Telegram.send(store,Notifications.text(m,c))}
+                    }
+                    Reminder.schedule(context,fresh.next)
+                    MatchWidget.refresh(context)
+                    return@withLock fresh
+                }catch(e:Exception){
+                    if(e is kotlinx.coroutines.CancellationException)throw e
+                    message=if(e is ApiFailure)e.message.orEmpty() else "Connessione o risposta non disponibile"
+                    if(provider.name=="API-Football"&&e is ApiFailure&&e.code==429){
+                        store.cooldown=if(store.remaining!=null&&store.remaining!!<=0)nextUtcDay() else now+15*60_000
+                    }
+                }
+            }
+            old.copy(note=if(list.isEmpty())"Configura una fonte dati in Impostazioni" else message,stale=true)
+        }
+    }
+    private fun nextUtcDay()=java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    suspend fun detail(context:Context,m:Match):MatchDetail=withContext(Dispatchers.IO){
+        lock.withLock{
+            val key=m.source+":"+m.id;val now=System.currentTimeMillis()
+            details[key]?.takeIf{now-it.first<if(m.live)120000 else 3600000}?.let{return@withLock it.second}
+            val p=providers(Store(context)).firstOrNull{it.name==m.source}?:return@withLock MatchDetail()
+            p.detail(m).also{details[key]=now to it}
+        }
+    }
+    suspend fun standings(context:Context):List<Standing> = withContext(Dispatchers.IO){
+        lock.withLock{
+            val now=System.currentTimeMillis()
+            tableCache?.takeIf{now-it.first<1800000}?.let{return@withLock it.second}
+            val season=java.time.LocalDate.now().let{if(it.monthValue>=7)it.year else it.year-1}
+            val provider=providers(Store(context)).firstOrNull{it.name=="API-Football"}?:return@withLock emptyList()
+            provider.standings(135,season).also{tableCache=now to it}
+        }
+    }
+}
+object Telegram{
+    fun send(store:Store,text:String){
+        val token=store.secret("telegram").trim(); val chat=store.chatId.trim()
+        require(token.matches(Regex("[0-9]+:[A-Za-z0-9_-]+"))&&chat.matches(Regex("-?[0-9]+"))){"Configura bot e chat numerica"}
+        val result=Http.json("https://api.telegram.org/bot$token/sendMessage",body=JSONObject().put("chat_id",chat).put("text",text))
+        require(result.json.optBoolean("ok")){"Invio Telegram non riuscito"}
+    }
+}
