@@ -40,6 +40,8 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
         val e=p.json.opt("errors")
         if((e is JSONObject && e.length()>0)||(e is JSONArray && e.length()>0)){
             val msg=e.toString().lowercase()
+            if(msg.contains("free plans")||msg.contains("season"))throw ApiFailure(403,"API-Football: dati non inclusi nel piano corrente; chiave non necessariamente errata")
+            if(msg.contains("token")||msg.contains("key"))throw ApiFailure(401,"API-Football: chiave non valida")
             throw ApiFailure(if(listOf("limit","quota","requests","rate").any{msg.contains(it)})429 else 400,"API-Football: richiesta non disponibile (quota, stagione o chiave)")
         }
         return p
@@ -52,7 +54,21 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
         val now=LocalDate.now();val season=if(now.monthValue>=7)now.year else now.year-1
         return fixtures("fixtures?team=489&season=$season&from=${now.minusDays(50)}&to=${now.plusDays(90)}")
     }
-    override fun live(existing:Match)=if(existing.source==name) fixtures("fixtures?id=${existing.id}") else schedule()
+    override fun live(existing:Match):Pair<List<Match>,Int?> {
+        if(existing.source==name)return fixtures("fixtures?id=${existing.id}")
+        val date=java.time.Instant.ofEpochMilli(existing.kickoff).atZone(java.time.ZoneId.of("Europe/Rome")).toLocalDate()
+        val today=LocalDate.now(java.time.ZoneId.of("Europe/Rome"))
+        if(kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(today,date))>1)throw ApiFailure(403,"API-Football: partita fuori dalla finestra live")
+        val (rows,remaining)=fixtures("fixtures?date=$date&timezone=Europe/Rome")
+        return rows.filter{equivalent(it,existing)}.map{it.copy(liveScoreId=existing.liveScoreId.ifBlank{if(existing.source=="LiveScore MCP")existing.id else ""})} to remaining
+    }
+    fun testKey():String {
+        val data=get("status").json.optJSONObject("response")?:throw ApiFailure(502,"Stato chiave non disponibile")
+        val sub=data.optJSONObject("subscription")?:JSONObject()
+        if(!sub.optBoolean("active"))throw ApiFailure(403,"Abbonamento API-Football non attivo")
+        val requests=data.optJSONObject("requests")?:JSONObject()
+        return "Chiave valida · ${sub.optString("plan")} · ${requests.optInt("current")}/${requests.optInt("limit_day")} richieste"
+    }
     override fun detail(match:Match):MatchDetail {
         if(match.source!=name)return MatchDetail()
         val p=get("fixtures?id=${match.id}").json.optJSONArray("response")?.optJSONObject(0)?:return MatchDetail()

@@ -131,7 +131,7 @@ private fun MilanApp(activity:MainActivity){
                     if(main!=null){
                         MatchCard(main,noSpoiler&&!revealed,onOpen={selected=main;revealed=false},hero=true)
                         if(main.scheduled&&main.kickoff>0)Button(onClick={calendar(main)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}
-                    } else Section("Prima configurazione"){Text("Aggiungi una chiave API-Football o una fonte alternativa in Altro. Non vengono mostrati risultati inventati.",color=Muted);Button(onClick={tab="Altro"}){Text("Configura fonti")}}
+                    } else Section("Prima configurazione"){Text("LiveScore MCP carica il calendario senza chiave. Configura API-Football solo per migliorare la diretta.",color=Muted);Button(onClick={tab="Altro"}){Text("Configura fonti")}}
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Button(onClick={monitor()},modifier=Modifier.weight(1f),enabled=snap.active!=null||(snap.next?.kickoff?:Long.MAX_VALUE)<=System.currentTimeMillis()+30*60000){Text("Segui live")}
                         OutlinedButton(onClick={activity.stopService(Intent(activity,MatchPollService::class.java));message="Monitoraggio terminato"},modifier=Modifier.weight(1f)){Text("Ferma")}
@@ -271,13 +271,19 @@ private fun MilanApp(activity:MainActivity){
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{c.contentResolver.openOutputStream(uri)!!.use{it.write(s.backup().toString(2).toByteArray())}}.onSuccess{notify("Backup salvato senza segreti")}.onFailure{notify("Backup non riuscito")}}
     val restore=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val content=c.contentResolver.openInputStream(uri)!!.use{val b=ByteArray(65537);val out=java.io.ByteArrayOutputStream();while(out.size()<b.size){val n=it.read(b,0,minOf(8192,b.size-out.size()));if(n<0)break;out.write(b,0,n)};require(out.size()<=65536);out.toByteArray()};s.restore(JSONObject(content.toString(Charsets.UTF_8)));onRestored()}.onSuccess{notify("Preferenze ripristinate")}.onFailure{notify("File di backup non valido")}}
     Section("Fonti dati"){
+        Text("LiveScore MCP · attivo automaticamente",color=Green)
+        OutlinedButton(onClick={c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://football-mania.com/team/ac-milan-11938")))}){Text("Fonte dati Football Mania")}
         OutlinedTextField(api,{api=it},label={Text("Chiave API-Football")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
         OutlinedTextField(secondary,{secondary=it},label={Text("Token alternativo football-data.org")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
         OutlinedTextField(feed,{feed=it},label={Text("Feed HTTPS autorizzato (opzionale)")},singleLine=true,modifier=Modifier.fillMaxWidth())
-        Text("La fonte alternativa può avere ritardi o competizioni mancanti. Un feed LiveScore va configurato solo con accesso autorizzato.",color=Muted,fontSize=13.sp)
+        Text("Calendario e classifica: LiveScore MCP (football-mania.com), senza chiave. API-Football è opzionale per la diretta; con Free non viene richiesta la stagione intera.",color=Muted,fontSize=13.sp)
         Button(onClick={if(feed.isNotBlank()&&!feed.startsWith("https://"))notify("Il feed deve usare HTTPS")else runCatching{
             val changed=api.trim()!=s.secret("football");s.setSecret("football",api.trim());s.setSecret("secondary",secondary.trim());s.feed=feed.trim();if(changed){s.cooldown=0;s.remaining=null}
         }.onSuccess{notify("Fonti salvate");onSaved()}.onFailure{notify("Impossibile salvare credenziali")}},modifier=Modifier.fillMaxWidth()){Text("Salva e aggiorna")}
+        OutlinedButton(onClick={scope.launch{try{
+            if(api.isBlank()){notify("Inserisci la chiave API-Football");return@launch}
+            notify(withContext(Dispatchers.IO){ApiFootball(api.trim()).testKey()})
+        }catch(e:Exception){if(e is CancellationException)throw e;notify(if(e is ApiFailure)e.message.orEmpty() else "Verifica chiave non riuscita")}}},modifier=Modifier.fillMaxWidth()){Text("Verifica chiave API")}
     }
     Section("Aggiornamenti"){
         Text("Versione ${BuildConfig.VERSION_NAME}")

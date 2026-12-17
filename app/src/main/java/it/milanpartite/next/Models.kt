@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 data class Match(val id: String, val competition: String, val kickoff: Long, val home: String, val away: String,
     val homeGoals: Int?, val awayGoals: Int?, val status: String, val minute: Int?, val venue: String = "", val tv: String = "",
-    val source: String = "", val leagueId: Int = 0, val season: Int = 0) {
+    val source: String = "", val leagueId: Int = 0, val season: Int = 0, val liveScoreId: String = "") {
     val live get() = status in setOf("1H","2H","HT","ET","BT","P","LIVE","IN_PLAY","PAUSED")
     val finished get() = status in setOf("FT","AET","PEN","FINISHED")
     val scheduled get() = status in setOf("NS","TBD","SCHEDULED","TIMED")
@@ -15,11 +15,11 @@ data class Match(val id: String, val competition: String, val kickoff: Long, val
     fun json() = JSONObject().put("id",id).put("competition",competition).put("kickoff",kickoff)
         .put("home",home).put("away",away).put("h",homeGoals ?: JSONObject.NULL).put("a",awayGoals ?: JSONObject.NULL)
         .put("status",status).put("minute",minute ?: JSONObject.NULL).put("venue",venue).put("tv",tv)
-        .put("source",source).put("league",leagueId).put("season",season)
+        .put("source",source).put("league",leagueId).put("season",season).put("liveScoreId",liveScoreId)
     companion object {
         fun fromJson(o: JSONObject)=Match(o.getString("id"),o.optString("competition"),o.getLong("kickoff"),
             o.optString("home"),o.optString("away"),o.intOrNull("h"),o.intOrNull("a"),o.optString("status"),
-            o.intOrNull("minute"),o.optString("venue"),o.optString("tv"),o.optString("source"),o.optInt("league"),o.optInt("season"))
+            o.intOrNull("minute"),o.optString("venue"),o.optString("tv"),o.optString("source"),o.optInt("league"),o.optInt("season"),o.optString("liveScoreId"))
     }
 }
 fun normalize(s:String)=s.lowercase().replace(Regex("[^a-z0-9 ]")," ").split(Regex("\\s+")).filter { it.isNotBlank() && it !in setOf("fc","ac","as","ssc","us","calcio","club","football","cf") }.joinToString(" ")
@@ -29,7 +29,7 @@ fun sameTeam(a:String,b:String):Boolean {
     return x==y || (x.length>=4 && y.startsWith("$x ")) || (y.length>=4 && x.startsWith("$y "))
 }
 fun equivalent(a:Match,b:Match)=sameTeam(a.home,b.home)&&sameTeam(a.away,b.away) &&
-    ((a.id.isNotBlank()&&a.id==b.id&&a.source==b.source) ||
+    ((a.liveScoreId.isNotBlank()&&a.liveScoreId==b.liveScoreId) || (a.id.isNotBlank()&&a.id==b.id&&a.source==b.source) ||
         (a.kickoff>0&&b.kickoff>0&&kotlin.math.abs(a.kickoff-b.kickoff)<=Duration.ofMinutes(90).toMillis()))
 // Do not turn a delayed alternative feed into a false VAR cancellation or reopen a completed match.
 fun isProviderRegression(before:Match?,after:Match):Boolean {

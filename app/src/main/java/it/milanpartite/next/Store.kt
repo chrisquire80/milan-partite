@@ -73,6 +73,7 @@ object Repository {
     private fun providers(s:Store):List<Provider> = buildList{
         val key=s.secret("football")
         if(key.isNotBlank()&&System.currentTimeMillis()>=s.cooldown)add(ApiFootball(key){remaining-> if(remaining!=null){s.remaining=remaining;if(remaining==0)s.cooldown=nextUtcDay()}})
+        add(LiveScore())
         val fallback=s.secret("secondary")
         if(fallback.isNotBlank())add(FootballData(fallback))
         if(s.feed.startsWith("https://"))add(AuthorizedFeed(s.feed))
@@ -84,14 +85,23 @@ object Repository {
             if(old.updated>0 && now-old.updated<(if(force)60000L else minAge))return@withLock old
             if(now-lastAttempt<15000L)return@withLock old.copy(note="Aggiornamento recente · attendi",stale=old.updated==0L)
             lastAttempt=now
-            val list=providers(store);var message=""
+            val tracked=old.active?:old.next?.takeIf{it.kickoff<=now+15*60_000}
+            val polling=tracked!=null
+            val list=providers(store).let{configured->
+                if(polling)configured.sortedBy{if(it.name=="API-Football")0 else if(it.name=="LiveScore MCP")1 else 2}
+                else configured.sortedBy{if(it.name=="LiveScore MCP")0 else if(it.name=="API-Football")2 else 1}
+            };var message=""
             for(provider in list){
                 try {
-                    val tracked=old.active?:old.next?.takeIf{it.kickoff<=now+15*60_000}
-                    val (received,remaining)=if(fast&&tracked!=null)provider.live(tracked) else provider.schedule()
-                    val rows=received.filterNot{after->isProviderRegression(old.matches.firstOrNull{equivalent(it,after)},after)}
-                    if(rows.isEmpty()&&old.matches.isNotEmpty()){message="Nessun dato aggiornato da ${provider.name}";continue}
-                    if(tracked?.live==true&&rows.none{equivalent(tracked,it)}){
+                    if(provider.name=="API-Football"&&!polling)continue
+                    val (received,remaining)=if(tracked!=null)provider.live(tracked) else provider.schedule()
+                    val rows=received.map{after->
+                        val before=old.matches.firstOrNull{equivalent(it,after)}
+                        if(before!=null&&after.finished&&after.source=="LiveScore MCP"&&before.source=="API-Football")after.copy(kickoff=before.kickoff)
+                        else after
+                    }.filterNot{after->isProviderRegression(old.matches.firstOrNull{equivalent(it,after)},after)}
+                    if(rows.isEmpty()){message="Nessun dato aggiornato da ${provider.name}";continue}
+                    if(tracked!=null&&rows.none{equivalent(tracked,it)}){
                         message="La fonte ${provider.name} non conferma ancora la partita live"
                         continue
                     }
@@ -128,8 +138,12 @@ object Repository {
         lock.withLock{
             val key=m.source+":"+m.id;val now=System.currentTimeMillis()
             details[key]?.takeIf{now-it.first<if(m.live)120000 else 3600000}?.let{return@withLock it.second}
-            val p=providers(Store(context)).firstOrNull{it.name==m.source}?:return@withLock MatchDetail()
-            p.detail(m).also{details[key]=now to it}
+            val candidates=providers(Store(context)).filter{it.name==m.source||(it.name=="LiveScore MCP"&&m.liveScoreId.isNotBlank())}.sortedBy{if(it.name==m.source)0 else 1}
+            for(p in candidates){
+                val detail=runCatching{p.detail(m)}.getOrNull()?:continue
+                if(detail.events.isNotEmpty()||detail.lineups.isNotEmpty()||detail.stats.isNotEmpty()){details[key]=now to detail;return@withLock detail}
+            }
+            MatchDetail()
         }
     }
     suspend fun standings(context:Context):List<Standing> = withContext(Dispatchers.IO){
@@ -137,8 +151,7 @@ object Repository {
             val now=System.currentTimeMillis()
             tableCache?.takeIf{now-it.first<1800000}?.let{return@withLock it.second}
             val season=java.time.LocalDate.now().let{if(it.monthValue>=7)it.year else it.year-1}
-            val provider=providers(Store(context)).firstOrNull{it.name=="API-Football"}?:return@withLock emptyList()
-            provider.standings(135,season).also{tableCache=now to it}
+            LiveScore().standings(135,season).also{tableCache=now to it}
         }
     }
 }

@@ -32,4 +32,35 @@ class EngineTest {
         val o=JSONObject("""{"id":44,"utcDate":"2009-01-02T18:00:00Z","status":"IN_PLAY","homeTeam":{"id":98,"name":"AC Milan"},"awayTeam":{"id":999,"name":"Test FC"},"score":{"fullTime":{"home":1,"away":0}}}""")
         val m=FootballData.parse(o)!!;assertEquals("1 – 0",m.score);assertTrue(m.live)
     }
+    @Test fun liveScoreCalendar(){
+        val text="""Recent results (UTC):
+- 13/12/2026 FT · SSC Napoli 1 - 1 AC Milan · match 3860187 · https://football-mania.com/match/ssc-napoli-vs-ac-milan-3860187 (Serie A)
+Next matches (UTC):
+- 19/12/2026 17:00 · AC Milan vs Como 1907 · match 3860190 · https://football-mania.com/match/ac-milan-vs-como-1907-3860190 (Serie A)
+- 20/12/2026 17:00 · AC Milan Women vs Como · match 99 · https://football-mania.com/match/ac-milan-women-99 (Serie A)"""
+        val rows=LiveScore.parseTeam(text)
+        assertEquals(2,rows.size);assertTrue(rows.first().finished);assertEquals("1 – 1",rows.first().score)
+        assertEquals(java.time.Instant.parse("2026-12-19T17:00:00Z").toEpochMilli(),rows.last().kickoff)
+        assertEquals("3860190",rows.last().liveScoreId)
+        assertTrue(equivalent(rows.last(),rows.last().copy(id="api-id",source="API-Football")))
+    }
+    @Test fun liveScoreMatch(){
+        val base=first.copy(source="LiveScore MCP",liveScoreId="3860187",id="3860187",home="SSC Napoli",away="AC Milan")
+        val text="""SSC Napoli 1 - 1 AC Milan · FT
+Serie A · 13/12/2026 19:45 UTC · round 15
+
+Events:
+- 46' Goal C. Pulisic (AC Milan) [0 - 1]
+
+Line-ups:
+SSC Napoli: 32 V. Milinkovic-Savic
+AC Milan: 16 M. Maignan
+
+Statistics (home - away):
+- Possession: 52% - 48%"""
+        val match=LiveScore.parseMatch(text,base)
+        val d=LiveScore.parseDetail(text,match)
+        assertTrue(match.finished);assertEquals("1 – 1",match.score)
+        assertEquals(1,d.events.size);assertEquals(2,d.lineups.size);assertEquals("52%",d.stats.first().home)
+    }
 }
