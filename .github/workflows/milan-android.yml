@@ -38,12 +38,40 @@ jobs:
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           echo "$sdk/build-tools/36.0.0" >> "$GITHUB_PATH" 
+      - name: Configure persistent test signing
+        id: signing
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          MILAN_KEY_B64: ${{ secrets.MILAN_TEST_KEYSTORE_B64 }}
+          MILAN_KEY_PASSWORD: ${{ secrets.MILAN_TEST_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$MILAN_KEY_B64" ] || [ -z "$MILAN_KEY_PASSWORD" ]; then
+              echo "No persistent signing key; building for CI only, not publication."
+              exit 0
+          fi
+          umask 077
+          printf '%s' "$MILAN_KEY_B64" | base64 --decode > "$RUNNER_TEMP/milan-test.p12"
+          python - <<'PY2'
+          import os
+          def escape(v):
+              return ''.join('\\' + c if c in '\\:=#! ' else c if ord(c)<128 else '\\u%04x' % ord(c) for c in v)
+          f=os.environ['RUNNER_TEMP']+'/milan-signing.properties'
+          with open(f,'w') as out:
+              for k,v in [('storeFile',os.environ['RUNNER_TEMP']+'/milan-test.p12'),('storePassword',os.environ['MILAN_KEY_PASSWORD']),('keyAlias','milan-test'),('keyPassword',os.environ['MILAN_KEY_PASSWORD'])]:
+                  out.write(k+'='+escape(v)+'\n')
+          PY2
+          echo "MILAN_SIGNING_PROPERTIES=$RUNNER_TEMP/milan-signing.properties" >> "$GITHUB_ENV"
+          echo "persistent=true" >> "$GITHUB_OUTPUT"
       - run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Verify APK signature
+        if: steps.signing.outputs.persistent == 'true'
+        run: apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.persistent == 'true'
         with:
-          name: milan-partite-2.0.3-test
+          name: milan-partite-2.0.4-test
           path: app/build/outputs/apk/debug/*.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: milan-partite-2.0.3-release-unsigned
-          path: app/build/outputs/apk/release/*.apk
+      - name: Remove test signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/milan-test.p12" "$RUNNER_TEMP/milan-signing.properties"

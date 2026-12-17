@@ -63,4 +63,17 @@ Statistics (home - away):
         assertTrue(match.finished);assertEquals("1 – 1",match.score)
         assertEquals(1,d.events.size);assertEquals(2,d.lineups.size);assertEquals("52%",d.stats.first().home)
     }
+    @Test fun updateChannelAndVersion(){
+        val digest="sha256:"+"a".repeat(64)
+        fun release(v:String,test:Boolean):JSONObject{
+            val suffix=if(test)"-test" else ""
+            val tag="android-v$v$suffix"
+            val name="milan-partite-$v$suffix.apk"
+            return JSONObject().put("tag_name",tag).put("prerelease",test).put("assets",org.json.JSONArray().put(JSONObject().put("name",name).put("browser_download_url","https://github.com/chrisquire80/milan-partite/releases/download/$tag/$name").put("digest",digest).put("size",100)))
+        }
+        val rows=org.json.JSONArray().put(release("2.0.3",true)).put(release("2.0.5",true)).put(release("2.1.0",false))
+        assertEquals("2.0.5",UpdateCatalog.newest(rows,20004,true)?.version)
+        assertEquals("2.1.0",UpdateCatalog.newest(rows,20004,false)?.version)
+        assertNull(UpdateCatalog.newest(rows,20005,true))
+    }
 }

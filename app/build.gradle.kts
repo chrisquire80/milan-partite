@@ -14,8 +14,8 @@ android {
         applicationId = "it.milanpartite.next"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20003
-        versionName = "2.0.3"
+        versionCode = 20004
+        versionName = "2.0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -27,7 +27,7 @@ android {
         }
     }
     buildTypes {
-        debug { applicationIdSuffix = ".test"; versionNameSuffix = "-test" }
+        debug { applicationIdSuffix = ".test"; versionNameSuffix = "-test"; if(signingFile != null) signingConfig = signingConfigs.getByName("production") }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

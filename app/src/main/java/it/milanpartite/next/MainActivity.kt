@@ -423,18 +423,36 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             notify(withContext(Dispatchers.IO){ApiFootball(api.trim()).testKey()})
         }catch(e:Exception){if(e is CancellationException)throw e;notify(if(e is ApiFailure)e.message.orEmpty() else "Verifica chiave non riuscita")}}},modifier=Modifier.fillMaxWidth()){Text("Verifica chiave API")}
     }
+    var available by remember{mutableStateOf<AppUpdate?>(null)}
+    var downloaded by remember{mutableStateOf<java.io.File?>(null)}
+    var updating by remember{mutableStateOf(false)}
     Section("Aggiornamenti"){
         Text("Versione ${BuildConfig.VERSION_NAME}")
         Button(onClick={scope.launch{
+            updating=true
             try{
-                    val r=withContext(Dispatchers.IO){Http.json("https://api.github.com/repos/chrisquire80/milan-partite/releases/latest").json}
-                    val tag=r.optString("tag_name")
-                    if(tag.startsWith("android-v2.") && tag.removePrefix("android-v").split(".").mapNotNull{it.toIntOrNull()}.let{v->v.size==3 && v.fold(0L){n,i->n*1000+i}>2_000_000L} &&r.optJSONArray("assets")?.objects().orEmpty().any{it.optString("name").startsWith("milan-partite-2.")&&it.optString("name").endsWith(".apk")}){
-                        c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/chrisquire80/milan-partite/releases/tag/$tag")))
-                    }else notify("Nessun aggiornamento stabile 2.x disponibile")
+                downloaded=null;available=withContext(Dispatchers.IO){AppUpdates.check()}
+                if(available==null)notify("Stai già utilizzando l’ultima versione del tuo canale")
             }catch(e:Exception){if(e is CancellationException)throw e;notify("Controllo aggiornamento non riuscito")}
-        }},modifier=Modifier.fillMaxWidth()){Text("Controlla aggiornamenti")}
-        Text("Le release 1.x non sono compatibili con questa installazione. L'installazione richiede la tua conferma.",color=Muted,fontSize=13.sp)
+            finally{updating=false}
+        }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text(if(updating)"Attendi…" else "Controlla aggiornamenti")}
+        available?.let{u->
+            Text("Disponibile ${u.version}",color=Green,fontWeight=FontWeight.Bold)
+            Button(onClick={scope.launch{
+                updating=true
+                try{
+                    if(!c.packageManager.canRequestPackageInstalls()){
+                        c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:${c.packageName}")))
+                        notify("Consenti l’installazione da Milan Partite, poi riprova.")
+                    }else{
+                        val file=downloaded?:withContext(Dispatchers.IO){AppUpdates.download(c,u)}
+                        downloaded=file;AppUpdates.install(c,file,u)
+                    }
+                }catch(e:Exception){if(e is CancellationException)throw e;notify(if(e is ApiFailure)e.message.orEmpty() else "Installazione non riuscita")}
+                finally{updating=false}
+            }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Scarica e installa")}
+        }
+        Text("Il controllo include le versioni di collaudo compatibili. Il file viene verificato prima dell’installazione; Android chiederà conferma.",color=Muted,fontSize=13.sp)
     }
     Section("Backup impostazioni"){
         Text("Esportazione delle preferenze. Chiavi API, bot, chat ID e credenziali non vengono esportati.",color=Muted)
