@@ -97,8 +97,11 @@ object Repository {
                     val (received,remaining)=if(tracked!=null)provider.live(tracked) else provider.schedule()
                     val rows=received.map{after->
                         val before=old.matches.firstOrNull{equivalent(it,after)}
-                        if(before!=null&&after.finished&&after.source=="LiveScore MCP"&&before.source=="API-Football")after.copy(kickoff=before.kickoff)
-                        else after
+                        if(before!=null)after.copy(
+                            kickoff=if(after.finished&&after.source=="LiveScore MCP"&&before.source=="API-Football")before.kickoff else after.kickoff,
+                            homeLogoId=after.homeLogoId.takeIf{it>0}?:before.homeLogoId,
+                            awayLogoId=after.awayLogoId.takeIf{it>0}?:before.awayLogoId
+                        ) else after
                     }.filterNot{after->isProviderRegression(old.matches.firstOrNull{equivalent(it,after)},after)}
                     if(rows.isEmpty()){message="Nessun dato aggiornato da ${provider.name}";continue}
                     if(tracked!=null&&rows.none{equivalent(tracked,it)}){

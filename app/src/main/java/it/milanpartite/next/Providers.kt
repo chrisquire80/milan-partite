@@ -90,7 +90,7 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
     override fun standings(leagueId:Int,season:Int):List<Standing>{
         val response=get("standings?league=$leagueId&season=$season").json.optJSONArray("response")?:return emptyList()
         val table=response.optJSONObject(0)?.optJSONObject("league")?.optJSONArray("standings")?.optJSONArray(0)?:return emptyList()
-        return table.objects().map{Standing(it.optInt("rank"),it.optJSONObject("team")?.optString("name").orEmpty(),it.optJSONObject("all")?.optInt("played")?:0,it.optInt("goalsDiff"),it.optInt("points"))}
+        return table.objects().map{Standing(it.optInt("rank"),it.optJSONObject("team")?.optString("name").orEmpty(),it.optJSONObject("all")?.optInt("played")?:0,it.optInt("goalsDiff"),it.optInt("points"),it.optJSONObject("team")?.optInt("id")?:0)}
     }
     companion object {
         fun parse(o:JSONObject):Match? {
@@ -98,7 +98,7 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
             val h=teams.optJSONObject("home")?:return null;val a=teams.optJSONObject("away")?:return null
             if(h.optInt("id")!=489&&a.optInt("id")!=489)return null
             val goals=o.optJSONObject("goals")?:JSONObject();val l=o.optJSONObject("league")?:JSONObject();val s=f.optJSONObject("status")?:JSONObject()
-            return Match(f.optInt("id").toString(),l.optString("name"),f.optLong("timestamp")*1000,h.optString("name"),a.optString("name"),goals.intOrNull("home"),goals.intOrNull("away"),s.optString("short"),s.intOrNull("elapsed"),f.optJSONObject("venue")?.optString("name").orEmpty(),source="API-Football",leagueId=l.optInt("id"),season=l.optInt("season"))
+            return Match(f.optInt("id").toString(),l.optString("name"),f.optLong("timestamp")*1000,h.optString("name"),a.optString("name"),goals.intOrNull("home"),goals.intOrNull("away"),s.optString("short"),s.intOrNull("elapsed"),f.optJSONObject("venue")?.optString("name").orEmpty(),source="API-Football",leagueId=l.optInt("id"),season=l.optInt("season"),homeLogoId=h.optInt("id"),awayLogoId=a.optInt("id"))
         }
     }
 }

@@ -26,7 +26,7 @@ class EngineTest {
     @Test fun roundTrip(){assertEquals(first,Match.fromJson(first.json()));assertNull(Match.fromJson(first.copy(homeGoals=null).json()).homeGoals)}
     @Test fun parseFootball(){
         val o=JSONObject("""{"fixture":{"id":12,"timestamp":12345,"status":{"short":"2H","elapsed":52}},"league":{"id":135,"name":"Test","season":2009},"teams":{"home":{"id":489,"name":"AC Milan"},"away":{"id":999,"name":"Test FC"}},"goals":{"home":2,"away":1}}""")
-        val m=ApiFootball.parse(o)!!;assertTrue(m.live);assertEquals("2 – 1",m.score);assertEquals(52,m.minute)
+        val m=ApiFootball.parse(o)!!;assertTrue(m.live);assertEquals("2 – 1",m.score);assertEquals(52,m.minute);assertEquals(489,m.homeLogoId);assertEquals(999,m.awayLogoId);assertEquals(m,Match.fromJson(m.json()))
     }
     @Test fun parseFallback(){
         val o=JSONObject("""{"id":44,"utcDate":"2009-01-02T18:00:00Z","status":"IN_PLAY","homeTeam":{"id":98,"name":"AC Milan"},"awayTeam":{"id":999,"name":"Test FC"},"score":{"fullTime":{"home":1,"away":0}}}""")

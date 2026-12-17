@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 data class Match(val id: String, val competition: String, val kickoff: Long, val home: String, val away: String,
     val homeGoals: Int?, val awayGoals: Int?, val status: String, val minute: Int?, val venue: String = "", val tv: String = "",
-    val source: String = "", val leagueId: Int = 0, val season: Int = 0, val liveScoreId: String = "") {
+    val source: String = "", val leagueId: Int = 0, val season: Int = 0, val liveScoreId: String = "", val homeLogoId:Int=0, val awayLogoId:Int=0) {
     val live get() = status in setOf("1H","2H","HT","ET","BT","P","LIVE","IN_PLAY","PAUSED")
     val finished get() = status in setOf("FT","AET","PEN","FINISHED")
     val scheduled get() = status in setOf("NS","TBD","SCHEDULED","TIMED")
@@ -15,11 +15,11 @@ data class Match(val id: String, val competition: String, val kickoff: Long, val
     fun json() = JSONObject().put("id",id).put("competition",competition).put("kickoff",kickoff)
         .put("home",home).put("away",away).put("h",homeGoals ?: JSONObject.NULL).put("a",awayGoals ?: JSONObject.NULL)
         .put("status",status).put("minute",minute ?: JSONObject.NULL).put("venue",venue).put("tv",tv)
-        .put("source",source).put("league",leagueId).put("season",season).put("liveScoreId",liveScoreId)
+        .put("source",source).put("league",leagueId).put("season",season).put("liveScoreId",liveScoreId).put("homeLogoId",homeLogoId).put("awayLogoId",awayLogoId)
     companion object {
         fun fromJson(o: JSONObject)=Match(o.getString("id"),o.optString("competition"),o.getLong("kickoff"),
             o.optString("home"),o.optString("away"),o.intOrNull("h"),o.intOrNull("a"),o.optString("status"),
-            o.intOrNull("minute"),o.optString("venue"),o.optString("tv"),o.optString("source"),o.optInt("league"),o.optInt("season"),o.optString("liveScoreId"))
+            o.intOrNull("minute"),o.optString("venue"),o.optString("tv"),o.optString("source"),o.optInt("league"),o.optInt("season"),o.optString("liveScoreId"),o.optInt("homeLogoId"),o.optInt("awayLogoId"))
     }
 }
 fun normalize(s:String)=s.lowercase().replace(Regex("[^a-z0-9 ]")," ").split(Regex("\\s+")).filter { it.isNotBlank() && it !in setOf("fc","ac","as","ssc","us","calcio","club","football","cf") }.joinToString(" ")
@@ -51,7 +51,7 @@ data class ListedPlayer(val name:String,val number:Int?,val grid:String)
 data class TeamLineup(val team:String,val formation:String,val starters:List<String>,val substitutes:List<String>,val positioned:List<ListedPlayer> = emptyList())
 data class TeamStats(val label:String,val home:String,val away:String)
 data class MatchDetail(val events:List<Event> = emptyList(),val lineups:List<TeamLineup> = emptyList(),val stats:List<TeamStats> = emptyList())
-data class Standing(val rank:Int,val team:String,val played:Int,val difference:Int,val points:Int)
+data class Standing(val rank:Int,val team:String,val played:Int,val difference:Int,val points:Int,val logoId:Int=0)
 data class Snapshot(val matches:List<Match> = emptyList(),val updated:Long=0,val source:String="",val remaining:Int?=null,val note:String="",val stale:Boolean=false) {
     val active get()=matches.firstOrNull{it.live}
     val next get()=matches.filter{it.scheduled && it.kickoff>=System.currentTimeMillis()-3600000}.minByOrNull{it.kickoff}

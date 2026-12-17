@@ -31,11 +31,16 @@ object Notifications{
         val title=if(hidden)"Milan Partite · No Spoiler" else if(m!=null)"${m.home} ${m.score} ${m.away}" else "Monitoraggio partita"
         val body=if(hidden)"Risultato nascosto" else if(stale)"Connessione assente · ultimo dato noto" else if(m!=null)"${m.competition} · ${m.minute?.let{"$it'"}?:m.status}" else "In attesa del calcio d'inizio"
         val b=NotificationCompat.Builder(c,"live").setSmallIcon(R.drawable.ic_milan_notification).setContentTitle(title).setContentText(body)
+            .setColor(android.graphics.Color.rgb(238,51,70)).setCategory(NotificationCompat.CATEGORY_STATUS)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(open(c))
             .setVisibility(if(hidden)NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .addAction(0,"Termina",PendingIntent.getService(c,9,Intent(c,MatchPollService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE))
         if(m?.live==true&&!hidden&&!stale&&Build.VERSION.SDK_INT>=36){
-            b.setRequestPromotedOngoing(true).setShortCriticalText(m.score.replace(" ","").take(7))
+            val h=m.homeGoals;val a=m.awayGoals
+            val short=if(h!=null&&a!=null){
+                if(sameTeam(m.home,"AC Milan"))"MIL $h-$a" else if(sameTeam(m.away,"AC Milan"))"MIL $a-$h" else "$h-$a"
+            }else "LIVE"
+            b.setRequestPromotedOngoing(true).setShortCriticalText(short.take(12))
         }
         return b.build()
     }
@@ -45,7 +50,7 @@ object Notifications{
         channels(c)
         val title=when(change){Change.GOAL->"Gol!";Change.CORRECTION->"Risultato rettificato";Change.FINAL->"Fine partita"}
         val id=("${m.home}:${m.away}:${m.kickoff}:${m.score}:$change").hashCode()
-        c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events").setSmallIcon(R.drawable.ic_milan_notification).setContentTitle(title).setContentText(text(m,change)).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change))).setContentIntent(open(c)).setAutoCancel(true).build())
+        c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events").setSmallIcon(R.drawable.ic_milan_notification).setColor(android.graphics.Color.rgb(238,51,70)).setContentTitle(title).setContentText(text(m,change)).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change))).setContentIntent(open(c)).setAutoCancel(true).build())
     }
     fun reminder(c:Context,title:String){
         if(!allowed(c)||!Store(c).reminderEnabled)return
@@ -132,7 +137,9 @@ class MatchWidget:AppWidgetProvider(){
             for(id in ids){
                 val views=RemoteViews(c.packageName,R.layout.match_widget)
                 views.setTextViewText(R.id.widget_title,when{m==null->"Nessuna partita";store.noSpoiler->"${m.home} – ${m.away}";m.live||m.finished->"${m.home} ${m.score} ${m.away}";else->"${m.home} – ${m.away}"})
-                views.setTextViewText(R.id.widget_detail,when{store.noSpoiler->"No Spoiler · apri l'app";m==null->"Configura una fonte dati";else->"${m.competition} · ${formatDate(m.kickoff)}"})
+                views.setTextViewText(R.id.widget_status,when{store.noSpoiler->"NO SPOILER";m?.live==true->m.minute?.let{"LIVE · $it’"}?:"LIVE";m?.finished==true->"FINALE";m?.scheduled==true->"PROSSIMA";else->"PARTITE"})
+                views.setTextColor(R.id.widget_status,android.graphics.Color.parseColor(if(m?.live==true&&!store.noSpoiler)"#FF3650" else "#F0B56D"))
+                views.setTextViewText(R.id.widget_detail,when{store.noSpoiler->"Apri l'app per i dettagli";m==null->"Configura una fonte dati";m.live->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
                 views.setOnClickPendingIntent(R.id.widget_root,Notifications.open(c));manager.updateAppWidget(id,views)
             }
         }
