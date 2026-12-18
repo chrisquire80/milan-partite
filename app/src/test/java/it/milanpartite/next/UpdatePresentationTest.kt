@@ -17,7 +17,7 @@ class UpdatePresentationTest{
         assertEquals(UpdateStatusKind.ERROR,updateDisplay("2.0.15",123,"Connessione assente",null).kind)
     }
     @Test fun changelogNewestFirstAndPresent(){
-        assertEquals(listOf("2.0.14","2.0.13","2.0.12","2.0.11","2.0.9"),milanChangelog.map{it.version})
+        assertEquals(listOf("2.0.15","2.0.14","2.0.13","2.0.12","2.0.11","2.0.9"),milanChangelog.map{it.version})
         assertTrue(milanChangelog.all{it.date.matches(Regex("[0-9]{2}/[0-9]{2}/[0-9]{4}"))&&it.items.isNotEmpty()})
     }
 }
