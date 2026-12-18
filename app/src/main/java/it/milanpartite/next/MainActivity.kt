@@ -95,11 +95,11 @@ private fun MilanApp(activity:MainActivity){
     val scope=rememberCoroutineScope()
     val snackbar=remember{SnackbarHostState()}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
-    fun refresh(force:Boolean=false){
+    fun refresh(force:Boolean=false,silent:Boolean=false){
         if(busy)return
         scope.launch{
             busy=true
-            try{snap=Repository.refresh(activity,force=force);if(snap.note.isNotBlank())message=snap.note}
+            try{snap=Repository.refresh(activity,force=force);if(!silent&&snap.note.isNotBlank())message=snap.note}
             finally{busy=false}
         }
     }
@@ -174,7 +174,7 @@ private fun MilanApp(activity:MainActivity){
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(horizontal=16.dp).padding(top=14.dp,bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             val chosen=selected?.let{original->snap.matches.firstOrNull{equivalent(it,original)}?:original}
             if(chosen!=null){
-                DetailView(activity,chosen,noSpoiler&&!revealed,onReveal={revealed=true},onCalendar={calendar(chosen)},onRefreshMatch={refresh(true)})
+                DetailView(activity,chosen,noSpoiler&&!revealed,onReveal={revealed=true},onCalendar={calendar(chosen)},onRefreshMatch={force->refresh(force,silent=!force)})
             }else when(tab){
                 "Home"->{
                     pendingUpdate?.let{u->
@@ -205,7 +205,7 @@ private fun MilanApp(activity:MainActivity){
                         OutlinedButton(onClick={activity.stopService(Intent(activity,MatchPollService::class.java));message="Monitoraggio terminato"},modifier=Modifier.weight(1f)){Text("Ferma")}
                     }
                     if(!noSpoiler||revealed)RecentForm(snap.matches)
-                    snap.next?.takeIf{it!=main}?.let{Heading("Prossima partita");MatchCard(it,noSpoiler&&!revealed,{selected=it});OutlinedButton(onClick={calendar(it)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}}
+                    snap.next?.takeIf{it!=main}?.let{Heading("Prossima partita");MatchCard(it,noSpoiler&&!revealed,{selected=it;revealed=false});OutlinedButton(onClick={calendar(it)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}}
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Heading("Ultimi risultati",Modifier.weight(1f))
                         TextButton(onClick={tab="Partite"}){Text("Vedi tutte");Icon(Icons.Default.KeyboardArrowRight,null,modifier=Modifier.size(18.dp))}
@@ -427,7 +427,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
 @Composable private fun Toggle(label:String,checked:Boolean,onChange:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,onChange)}
 }
-@Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:()->Unit){
+@Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:(Boolean)->Unit){
     MatchCard(m,hidden,{},hero=true,interactive=false)
     if(m.scheduled)OutlinedButton(onClick=onCalendar,modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}
     if(hidden){
@@ -448,7 +448,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         while(isActive){
             loading=true;error=""
             try{
-                if(force||m.live)onRefreshMatch()
+                if(force||m.live)onRefreshMatch(force)
                 detail=Repository.detail(c,m,force=force)
             }catch(e:Exception){if(e is CancellationException)throw e;error="Dettagli non aggiornati"}
             finally{loading=false}

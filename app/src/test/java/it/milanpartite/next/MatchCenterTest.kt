@@ -31,6 +31,14 @@ class MatchCenterTest {
         assertFalse(DetailSection.STATS in result.cachedSections)
         assertTrue(result.stats.isEmpty())
     }
+    @Test fun olderCompleteLineupsAreNotRelabelledAfterPartialResponse(){
+        val old=addDetailSection(MatchDetail(),MatchDetail(lineups=listOf(lineup("AC Milan",11),lineup("Roma",11))),"Primary",now)
+        val fresh=addDetailSection(MatchDetail(),MatchDetail(lineups=listOf(lineup("AC Milan",3))),"Primary",now+60000)
+        val result=retainMissingSections(fresh,old,now+60000)
+        assertEquals(2,result.lineups.size)
+        assertEquals(now,result.origins[DetailSection.LINEUPS]?.observedAt)
+        assertTrue(DetailSection.LINEUPS in result.cachedSections)
+    }
     @Test fun liveAndLineupWindowAvoidHourLongCache(){
         assertEquals(120000L,matchCenterCacheMillis(m.copy(status="LIVE"),now))
         assertEquals(180000L,matchCenterCacheMillis(m.copy(kickoff=now+60*60000),now))

@@ -27,7 +27,9 @@ fun retainMissingSections(fresh:MatchDetail,old:MatchDetail?,now:Long):MatchDeta
     fun preserve(section:DetailSection){old.origins[section]?.let{origins[section]=it;cached+=section}}
     val events=fresh.events.ifEmpty{preserve(DetailSection.EVENTS);old.events}
     val stats=fresh.stats.ifEmpty{preserve(DetailSection.STATS);old.stats}
-    val lineups=fresh.lineups.ifEmpty{preserve(DetailSection.LINEUPS);old.lineups}
+    val lineups=if(fresh.lineups.isEmpty()||old.lineups.count{it.starters.size>=11}>fresh.lineups.count{it.starters.size>=11}){
+        preserve(DetailSection.LINEUPS);old.lineups
+    }else fresh.lineups
     return MatchDetail(events,lineups,stats,origins,now,cached)
 }
 
