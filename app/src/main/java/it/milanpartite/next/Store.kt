@@ -16,13 +16,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class Store(context:Context){
-    private val p=context.applicationContext.getSharedPreferences("milan2",Context.MODE_PRIVATE)
-    companion object { private val outboxLock=Any(); private const val OUTBOX="telegram_outbox_v1" }
+    private val app=context.applicationContext
+    private val p=app.getSharedPreferences("milan2",Context.MODE_PRIVATE)
+    companion object { private val outboxLock=Any(); private const val OUTBOX="telegram_outbox_v1";private const val MATCH_DAY_RECEIPTS="match_day_receipts_v1" }
+    /** Serialize notification visibility and user preference changes. */
+    fun <T> withAlertPreferences(block:()->T):T=synchronized(outboxLock){block()}
     private fun setAlertPreference(name:String,v:Boolean,clear:Boolean)=synchronized(outboxLock){
         val e=p.edit().putBoolean(name,v); if(clear)e.remove(OUTBOX); e.apply()
     }
     var noSpoiler:Boolean get()=p.getBoolean("noSpoiler",false)
-        set(v){setAlertPreference("noSpoiler",v,v)}
+        set(v){synchronized(outboxLock){
+            setAlertPreference("noSpoiler",v,v)
+            if(v){
+                // Restore/backup and direct settings changes must remove old scores too.
+                app.getSystemService(android.app.NotificationManager::class.java).cancelAll()
+                app.stopService(android.content.Intent(app,MatchPollService::class.java))
+            }
+            Unit
+        }}
     var reminder:Int get()=p.getInt("reminder",30)
         set(v){p.edit().putInt("reminder",v).apply()}
     var reminderEnabled:Boolean get()=p.getBoolean("reminderEnabled",true)
@@ -31,6 +42,25 @@ class Store(context:Context){
         set(v){setAlertPreference("telegramEnabled",v,!v)}
     var goalEnabled:Boolean get()=p.getBoolean("goalEnabled",true)
         set(v){setAlertPreference("goalEnabled",v,!v)}
+    var matchDayEnabled:Boolean get()=p.getBoolean("matchDayEnabled",true)
+        set(v){setAlertPreference("matchDayEnabled",v,false)}
+    var matchDayLineup:Boolean get()=p.getBoolean("matchDayLineup",true)
+        set(v){setAlertPreference("matchDayLineup",v,false)}
+    var matchDayKickoff:Boolean get()=p.getBoolean("matchDayKickoff",true)
+        set(v){setAlertPreference("matchDayKickoff",v,false)}
+    var compactWatchAlerts:Boolean get()=p.getBoolean("compactWatchAlerts",true)
+        set(v){setAlertPreference("compactWatchAlerts",v,false)}
+    private fun receipts()=decodeMatchDayReceipts(p.getString(MATCH_DAY_RECEIPTS,"[]").orEmpty())
+    private fun matchDayPref(event:MatchDayEvent)=matchDayAllowed(event,matchDayEnabled,
+        if(event==MatchDayEvent.LINEUP)matchDayLineup else matchDayKickoff,noSpoiler)
+    fun shouldCheckFormation(m:Match,now:Long):Boolean=synchronized(outboxLock){
+        matchDayPref(MatchDayEvent.LINEUP)&&!recordedMatchDay(receipts(),m,MatchDayEvent.LINEUP,now)
+    }
+    fun claimMatchDay(m:Match,event:MatchDayEvent,now:Long):Boolean=synchronized(outboxLock){
+        val rows=receipts()
+        if(!matchDayPref(event)||recordedMatchDay(rows,m,event,now))return@synchronized false
+        p.edit().putString(MATCH_DAY_RECEIPTS,encodeMatchDayReceipts(appendMatchDayReceipt(rows,m,event,now))).commit()
+    }
     var feed:String get()=p.getString("feed","").orEmpty()
         set(v){p.edit().putString("feed",v).apply()}
     var chatId:String get()=p.getString("chatId","").orEmpty()
@@ -89,10 +119,17 @@ class Store(context:Context){
         val e=p.edit().putString("secure_$name",encrypted);if(changed)e.remove(OUTBOX);e.apply()
     }
     fun backup()=JSONObject().put("schema",1).put("noSpoiler",noSpoiler).put("reminder",reminder).put("reminderEnabled",reminderEnabled).put("goalEnabled",goalEnabled)
+        .put("matchDayEnabled",matchDayEnabled).put("matchDayLineup",matchDayLineup).put("matchDayKickoff",matchDayKickoff).put("compactWatchAlerts",compactWatchAlerts)
     fun restore(o:JSONObject){
         require(o.optInt("schema")==1)
         noSpoiler=o.optBoolean("noSpoiler");reminder=o.optInt("reminder",30).takeIf{it in listOf(15,30,60,120)}?:30
         reminderEnabled=o.optBoolean("reminderEnabled",true);goalEnabled=o.optBoolean("goalEnabled",true)
+        // Old backups did not contain Match Day or watch settings; keep current choices.
+        if(o.has("matchDayEnabled"))matchDayEnabled=o.optBoolean("matchDayEnabled",true)
+        if(o.has("matchDayLineup"))matchDayLineup=o.optBoolean("matchDayLineup",true)
+        if(o.has("matchDayKickoff"))matchDayKickoff=o.optBoolean("matchDayKickoff",true)
+        if(o.has("compactWatchAlerts"))compactWatchAlerts=o.optBoolean("compactWatchAlerts",true)
+        if(matchDayEnabled)MatchDayWorker.schedule(app,snapshot) else MatchDayWorker.stop(app)
     }
 }
 object Repository {
@@ -150,6 +187,9 @@ object Repository {
                     }
                     val pending=store.commitScoreAndAlerts(fresh,alerts.map{(m,c)->Notifications.text(m,c)},now)
                     if(pending)runCatching{TelegramOutbox.schedule(context,alerts.isNotEmpty())}
+                    // Kickoff is emitted once, only when a fresh provider really observes live.
+                    rows.filter{canNotifyKickoff(it,now)}.forEach{m->runCatching{Notifications.matchDay(context,m,MatchDayEvent.KICKOFF)}}
+                    runCatching{MatchDayWorker.schedule(context,fresh)}
                     // The score and alert queue are already committed. A failed
                     // local notification/widget must not replay this provider result.
                     if(!store.noSpoiler&&store.goalEnabled) for((m,c) in alerts){
@@ -168,6 +208,7 @@ object Repository {
             }
             val stale=old.copy(note=if(list.isEmpty())"Configura una fonte dati in Impostazioni" else message,stale=true)
             store.snapshot=stale
+            runCatching{MatchDayWorker.schedule(context,stale)}
             runCatching{MatchWidget.refresh(context)}
             stale
         }

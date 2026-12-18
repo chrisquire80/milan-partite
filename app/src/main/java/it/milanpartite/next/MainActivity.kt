@@ -72,7 +72,7 @@ class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge()
         launchTarget=intent.getStringExtra("milan_target")
-        Notifications.channels(this);SyncWorker.schedule(this);UpdateWorker.schedule(this)
+        Notifications.channels(this);SyncWorker.schedule(this);UpdateWorker.schedule(this);MatchDayWorker.schedule(this)
         setContent{
             MaterialTheme(colorScheme=darkColorScheme(primary=Red,onPrimary=Color.White,background=Bg,surface=Panel,onSurface=White,onSurfaceVariant=Muted,secondary=Color(0xFFF2A5AE),outline=Line,surfaceVariant=Panel,primaryContainer=Color(0xFF41202A),onPrimaryContainer=White)){
                 MilanApp(this)
@@ -106,8 +106,7 @@ private fun MilanApp(activity:MainActivity){
     fun spoiler(v:Boolean){
         noSpoiler=v;store.noSpoiler=v;revealed=false
         MatchWidget.refresh(activity)
-        if(v){activity.getSystemService(android.app.NotificationManager::class.java).cancelAll()
-            activity.stopService(Intent(activity,MatchPollService::class.java))}
+        // Store clears old spoiler notifications and Telegram queue for every entry point.
     }
     fun monitor(){
         if(Build.VERSION.SDK_INT>=33&&!Notifications.allowed(activity)){
@@ -252,7 +251,23 @@ private fun MilanApp(activity:MainActivity){
                         var goals by remember{mutableStateOf(store.goalEnabled)}
                         Toggle("Gol e fine partita",goals){goals=it;store.goalEnabled=it}
                         Button(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS) else message="Notifiche disponibili"}){Text("Permessi notifiche")}
-                        Text("Live Updates: Android può promuovere la notifica durante il monitoraggio. Non è garantita la visualizzazione sullo smartwatch.",color=Muted,fontSize=13.sp)
+                        var compact by remember{mutableStateOf(store.compactWatchAlerts)}
+                        Toggle("Avvisi compatti per smartwatch",compact){compact=it;store.compactWatchAlerts=it}
+                        Text("Lo smartwatch può riprodurre le notifiche del telefono. Risultati nascosti con No spoiler; la visibilità a schermo bloccato dipende anche dalle impostazioni Android e dell'orologio.",color=Muted,fontSize=13.sp)
+                        Text("Live Updates: Android può promuovere la notifica durante il monitoraggio.",color=Muted,fontSize=13.sp)
+                    }
+                    Section("Match Day"){
+                        var active by remember{mutableStateOf(store.matchDayEnabled)}
+                        var lineup by remember{mutableStateOf(store.matchDayLineup)}
+                        var kickoff by remember{mutableStateOf(store.matchDayKickoff)}
+                        Toggle("Match Day automatico",active){active=it;store.matchDayEnabled=it
+                            if(it)MatchDayWorker.schedule(activity,snap) else MatchDayWorker.stop(activity)}
+                        if(active){
+                            Toggle("Formazione disponibile",lineup){lineup=it;store.matchDayLineup=it}
+                            Toggle("Calcio d'inizio confermato",kickoff){kickoff=it;store.matchDayKickoff=it}
+                            Text("Prima della partita cerca la formazione, se fornita dalla fonte. Durante la partita aggiorna gol e finale secondo i tuoi avvisi. Con No spoiler gli avvisi di diretta restano nascosti.",color=Muted,fontSize=13.sp)
+                            Text("Android può ritardare gli aggiornamenti in background. Per seguire la diretta più frequentemente, usa Segui live.",color=Muted,fontSize=12.sp)
+                        }else Text("Restano disponibili il monitoraggio manuale e i normali promemoria.",color=Muted,fontSize=13.sp)
                     }
                     Section("Monitoraggio live"){
                         Text("Il monitoraggio è disponibile da 30 minuti prima della partita.",color=Muted,fontSize=13.sp)

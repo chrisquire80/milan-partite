@@ -22,17 +22,27 @@ object Notifications{
         n.createNotificationChannels(listOf(
             NotificationChannel("live","Partita in diretta",NotificationManager.IMPORTANCE_DEFAULT).apply{setSound(null,null);enableVibration(false)},
             NotificationChannel("events","Gol e fine partita",NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("reminders","Promemoria",NotificationManager.IMPORTANCE_DEFAULT)))
+            NotificationChannel("reminders","Promemoria",NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel("matchday","Match Day · formazioni e calcio d\'inizio",NotificationManager.IMPORTANCE_DEFAULT)))
     }
-    fun open(c:Context)=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    fun open(c:Context,m:Match?=null):PendingIntent {
+        val intent=Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if(m!=null)intent.putExtra("milan_target","match:${m.id}")
+        return PendingIntent.getActivity(c,m?.let{("notification:${it.source}:${it.id}").hashCode()}?:0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+    private fun publicVersion(c:Context,channel:String)=NotificationCompat.Builder(c,channel)
+        .setSmallIcon(R.drawable.ic_diavolo_notification).setContentTitle("Milan Partite")
+        .setContentText("Apri l'app per i dettagli").setSilent(true).build()
     fun allowed(c:Context)=Build.VERSION.SDK_INT<33||ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
     fun ongoing(c:Context,m:Match?,stale:Boolean=false):Notification{
-        val hidden=Store(c).noSpoiler
+        val store=Store(c)
+        val hidden=store.noSpoiler
         val title=if(hidden)"Milan Partite · No Spoiler" else if(m!=null)"${m.home} ${m.score} ${m.away}" else "Milan Partite · Monitoraggio partita"
         val body=if(hidden)"Risultato nascosto" else if(stale)"Connessione assente · ultimo dato noto" else if(m!=null)"${m.competition} · ${m.minute?.let{"$it'"}?:m.status}" else "In attesa del calcio d'inizio"
         val b=NotificationCompat.Builder(c,"live").setSmallIcon(R.drawable.ic_diavolo_notification).setContentTitle(title).setSubText("Milan Partite").setContentText(body)
             .setColor(android.graphics.Color.rgb(238,51,70)).setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(open(c))
+            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(open(c,if(hidden)null else m))
+            .setPublicVersion(publicVersion(c,"live"))
             .setVisibility(if(hidden)NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .addAction(0,"Termina",PendingIntent.getService(c,9,Intent(c,MatchPollService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE))
         if(m?.live==true&&!hidden&&!stale&&Build.VERSION.SDK_INT>=36){
@@ -46,11 +56,46 @@ object Notifications{
     }
     fun text(m:Match,c:Change)=when(c){Change.GOAL->"⚽ Gol · ${m.home} ${m.score} ${m.away}";Change.CORRECTION->"Risultato rettificato · ${m.home} ${m.score} ${m.away}";Change.FINAL->"Fine partita · ${m.home} ${m.score} ${m.away}"}+(m.minute?.let{" · $it'"}?:"")
     fun event(c:Context,m:Match,change:Change){
-        if(!allowed(c)||Store(c).noSpoiler)return
-        channels(c)
-        val title=when(change){Change.GOAL->"Gol!";Change.CORRECTION->"Risultato rettificato";Change.FINAL->"Fine partita"}
-        val id=("${m.home}:${m.away}:${m.kickoff}:${m.score}:$change").hashCode()
-        c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events").setSmallIcon(R.drawable.ic_diavolo_notification).setColor(android.graphics.Color.rgb(238,51,70)).setContentTitle("Milan Partite · $title").setSubText("Milan Partite").setContentText(text(m,change)).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change))).setContentIntent(open(c)).setAutoCancel(true).build())
+        val store=Store(c)
+        store.withAlertPreferences{
+            if(!allowed(c)||store.noSpoiler||!store.goalEnabled)return@withAlertPreferences
+            channels(c)
+            val title=when(change){Change.GOAL->"Gol!";Change.CORRECTION->"Risultato rettificato";Change.FINAL->"Fine partita"}
+            val id=("${m.home}:${m.away}:${m.kickoff}:${m.score}:$change").hashCode()
+            val concise=if(store.compactWatchAlerts)"${m.home} ${m.score} ${m.away}"+(m.minute?.let{" · $it'"}?:"") else text(m,change)
+            c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events")
+                .setSmallIcon(R.drawable.ic_diavolo_notification).setColor(android.graphics.Color.rgb(238,51,70))
+                .setContentTitle(if(store.compactWatchAlerts)title else "Milan Partite · $title").setSubText("Milan Partite")
+                .setContentText(concise).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change)))
+                .setCategory(NotificationCompat.CATEGORY_EVENT).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(c,"events")).setLocalOnly(false).setOnlyAlertOnce(true)
+                .setContentIntent(open(c,m)).setAutoCancel(true).build())
+        }
+    }
+    /** Share one phone notification via Android/Wear mirroring; never send a parallel
+     * alert to the watch. Lineup announcements contain no player, score or live state. */
+    fun matchDay(c:Context,m:Match,event:MatchDayEvent){
+        val store=Store(c)
+        store.withAlertPreferences{
+            if(!allowed(c))return@withAlertPreferences
+            val now=System.currentTimeMillis()
+            val snapshot=store.snapshot
+            if(!matchDayFresh(snapshot,now))return@withAlertPreferences
+            val latest=snapshot.matches.firstOrNull{equivalent(it,m)}?:return@withAlertPreferences
+            if(event==MatchDayEvent.LINEUP&&!canNotifyLineup(latest,now))return@withAlertPreferences
+            if(event==MatchDayEvent.KICKOFF&&!canNotifyKickoff(latest,now))return@withAlertPreferences
+            if(!store.claimMatchDay(latest,event,now))return@withAlertPreferences
+            channels(c)
+            val title=if(event==MatchDayEvent.LINEUP)"Formazione disponibile" else "Calcio d'inizio"
+            val body="${latest.home} – ${latest.away}"
+            val id=("matchday:${latest.kickoff}:${normalize(latest.home)}:${normalize(latest.away)}:$event").hashCode()
+            c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"matchday")
+                .setSmallIcon(R.drawable.ic_diavolo_notification).setColor(android.graphics.Color.rgb(238,51,70))
+                .setContentTitle(if(store.compactWatchAlerts)title else "Milan Partite · $title").setSubText("Milan Partite").setContentText(body)
+                .setCategory(NotificationCompat.CATEGORY_EVENT).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(c,"matchday")).setLocalOnly(false).setOnlyAlertOnce(true)
+                .setContentIntent(open(c,latest)).setAutoCancel(true).build())
+        }
     }
     fun reminder(c:Context,title:String){
         if(!allowed(c)||!Store(c).reminderEnabled)return
@@ -65,15 +110,19 @@ class MatchPollService:Service(){
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         if(intent?.action=="STOP"){stopSelf();return START_NOT_STICKY}
         Notifications.channels(this)
-        ServiceCompat.startForeground(this,Notifications.LIVE,Notifications.ongoing(this,Store(this).snapshot.active),if(Build.VERSION.SDK_INT>=29)ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+        Store(this).withAlertPreferences{
+            ServiceCompat.startForeground(this,Notifications.LIVE,Notifications.ongoing(this,Store(this).snapshot.active),if(Build.VERSION.SDK_INT>=29)ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+        }
         if(job?.isActive!=true)job=scope.launch{
             val start=System.currentTimeMillis();var tracked=Store(this@MatchPollService).snapshot.active
             while(isActive&&System.currentTimeMillis()-start<5*3600000){
                 val s=Repository.refresh(this@MatchPollService,fast=true)
                 if(tracked!=null&&s.matches.any{equivalent(it,tracked!!)&&it.finished}){stopSelf();break}
                 tracked=s.active?:tracked
-                val notification=Notifications.ongoing(this@MatchPollService,s.active,s.stale)
-                getSystemService(NotificationManager::class.java).notify(Notifications.LIVE,notification)
+                Store(this@MatchPollService).withAlertPreferences{
+                    val notification=Notifications.ongoing(this@MatchPollService,s.active,s.stale)
+                    getSystemService(NotificationManager::class.java).notify(Notifications.LIVE,notification)
+                }
                 // No continuous polling outside a plausible match window.
                 val next=s.next
                 if(s.active==null&&(next==null||next.kickoff>System.currentTimeMillis()+30*60000)&&tracked==null){stopSelf();break}
@@ -112,7 +161,7 @@ class ReminderReceiver:BroadcastReceiver(){
     }
 }
 class BootReceiver:BroadcastReceiver(){
-    override fun onReceive(c:Context,i:Intent){Reminder.schedule(c,Store(c).snapshot.next);SyncWorker.schedule(c)}
+    override fun onReceive(c:Context,i:Intent){val snapshot=Store(c).snapshot;Reminder.schedule(c,snapshot.next);SyncWorker.schedule(c);MatchDayWorker.schedule(c,snapshot)}
 }
 class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
     override suspend fun doWork():Result{
