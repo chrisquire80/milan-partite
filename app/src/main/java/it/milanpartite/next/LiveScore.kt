@@ -130,22 +130,49 @@ class LiveScore:Provider {
         }
         fun parseDetail(text:String,match:Match):MatchDetail {
             val events=mutableListOf<Event>();val teams=mutableListOf<TeamLineup>();val stats=mutableListOf<TeamStats>()
+            fun validTeam(s:String)=sameTeam(s,match.home)||sameTeam(s,match.away)
+            val title=text.lineSequence().firstOrNull().orEmpty().substringBefore(" · ")
+            val scored=score.matchEntire(title)
+            val names=if(scored!=null)listOf(scored.groupValues[1],scored.groupValues[4]) else title.split(" vs ",limit=2)
+            // Refuse a recognized header belonging to another fixture.
+            if(names.size==2&&(!sameTeam(names[0],match.home)||!sameTeam(names[1],match.away)))return MatchDetail()
             var section=""
             for(raw in text.lines()){
                 val row=raw.trim()
-                if(row.isEmpty()){section="";continue}
-                if(row.endsWith(":")&&!row.startsWith("-") ){section=row;continue}
+                if(row.isEmpty())continue
+                if(row.endsWith(":")&&!row.startsWith("-") ){
+                    section=when(row.lowercase()){
+                        "events:"->"events"
+                        "line-ups:","lineups:","line-ups (confirmed):"->"lineups"
+                        "statistics (home - away):","statistics (home – away):"->"stats"
+                        else->""
+                    };continue
+                }
                 when(section){
-                    "Events:"->Regex("^- ([0-9+]+)' (Goal|Yellow card|Red card|Own goal|Penalty|Yellow red card) (.+?) \\((.+?)\\)(.*)$",RegexOption.IGNORE_CASE).matchEntire(row)?.let{m->events+=Event(m.groupValues[1],m.groupValues[2],m.groupValues[3],m.groupValues[4],m.groupValues[5].trim())}
-                    "Line-ups:"->{
-                        val parts=row.split(": ",limit=2)
-                        if(parts.size==2){val players=parts[1].split(", ").map{p->ListedPlayer(p.substringAfter(" ",""),p.substringBefore(" ").toIntOrNull(),"")}
-                            teams+=TeamLineup(parts[0],"",players.map{it.name},emptyList(),players)}
+                    "events"->Regex("^-\\s+(\\d+(?:\\+\\d+)?)['’]\\s+(Own goal|Yellow red card|Second yellow card|Yellow card|Red card|Goal|Penalty|Substitution|VAR)\\s+(.+?) \\((.+?)\\)(.*)$",RegexOption.IGNORE_CASE).matchEntire(row)?.let{m->
+                        if(validTeam(m.groupValues[4]))events+=Event(m.groupValues[1],m.groupValues[2],m.groupValues[3],m.groupValues[4],m.groupValues[5].trim())
                     }
-                    "Statistics (home - away):"->Regex("^- (.+?): (.+) - (.+)$").matchEntire(row)?.let{m->stats+=TeamStats(m.groupValues[1],m.groupValues[2],m.groupValues[3])}
+                    "lineups"->{
+                        val parts=row.removePrefix("- ").split(": ",limit=2)
+                        if(parts.size==2&&validTeam(parts[0])){
+                            val players=parts[1].split(",").mapNotNull{rawPlayer->
+                                val p=rawPlayer.trim()
+                                if(p.isBlank()||p.lowercase() in setOf("n/a","none","unknown","not available","—","-","null"))return@mapNotNull null
+                                val numbered=Regex("^(\\d{1,3})\\s+(.+)$").matchEntire(p)
+                                ListedPlayer(numbered?.groupValues?.get(2)?:p,numbered?.groupValues?.get(1)?.toIntOrNull(),"")
+                            }
+                            if(players.isNotEmpty())teams+=TeamLineup(parts[0],"",players.map{it.name},emptyList(),players)
+                        }
+                    }
+                    "stats"->Regex("^-\\s+(.+?):\\s+(.+?)\\s+[-–]\\s+(.+)$").matchEntire(row)?.let{m->
+                        fun missing(s:String)=s.trim().lowercase() in setOf("","n/a","null","none","-","—")
+                        val h=if(missing(m.groupValues[2]))"—" else m.groupValues[2]
+                        val a=if(missing(m.groupValues[3]))"—" else m.groupValues[3]
+                        if(h!="—"||a!="—")stats+=TeamStats(m.groupValues[1],h,a)
+                    }
                 }
             }
-            return MatchDetail(events,teams,stats)
+            return MatchDetail(events.distinct(),teams.groupBy{normalize(it.team)}.values.map{rows->rows.maxBy{it.starters.size}},stats.distinctBy{it.label.lowercase()})
         }
     }
 }

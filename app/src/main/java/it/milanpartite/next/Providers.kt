@@ -71,21 +71,9 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
     }
     override fun detail(match:Match):MatchDetail {
         if(match.source!=name)return MatchDetail()
-        val p=get("fixtures?id=${match.id}").json.optJSONArray("response")?.optJSONObject(0)?:return MatchDetail()
-        val events=p.optJSONArray("events")?.objects().orEmpty().map{e->
-            val t=e.optJSONObject("time")?:JSONObject()
-            Event(t.optString("elapsed")+(if(t.isNull("extra")||!t.has("extra"))"" else "+${t.optInt("extra")}"),e.optString("type"),e.optJSONObject("player")?.optString("name").orEmpty(),e.optJSONObject("team")?.optString("name").orEmpty(),e.optString("detail"))
-        }
-        val lineups=p.optJSONArray("lineups")?.objects().orEmpty().map{l->
-            fun names(k:String)=l.optJSONArray(k)?.objects().orEmpty().mapNotNull{it.optJSONObject("player")?.optString("name")}
-            TeamLineup(l.optJSONObject("team")?.optString("name").orEmpty(),l.optString("formation"),names("startXI"),names("substitutes"),l.optJSONArray("startXI")?.objects().orEmpty().mapNotNull{it.optJSONObject("player")}.map{ListedPlayer(it.optString("name"),it.intOrNull("number"),it.optString("grid"))})
-        }
-        val all=p.optJSONArray("statistics")?.objects().orEmpty()
-        fun stats(i:Int)=all.getOrNull(i)?.optJSONArray("statistics")?.objects().orEmpty().associate{it.optString("type") to if(it.isNull("value"))"—" else it.optString("value")}
-        val home=all.indexOfFirst{sameTeam(it.optJSONObject("team")?.optString("name").orEmpty(),match.home)}
-        val away=all.indexOfFirst{sameTeam(it.optJSONObject("team")?.optString("name").orEmpty(),match.away)}
-        val h=stats(home);val a=stats(away)
-        return MatchDetail(events,lineups,(h.keys+a.keys).map{TeamStats(it,h[it]?:"—",a[it]?:"—")})
+        val rows=get("fixtures?id=${match.id}").json.optJSONArray("response")?:return MatchDetail()
+        val p=rows.objects().singleOrNull{row->parse(row)?.let{it.id==match.id&&equivalent(it,match)}==true}?:return MatchDetail()
+        return parseDetail(p,match)
     }
     override fun standings(leagueId:Int,season:Int):List<Standing>{
         val response=get("standings?league=$leagueId&season=$season").json.optJSONArray("response")?:return emptyList()
@@ -93,6 +81,40 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
         return table.objects().map{Standing(it.optInt("rank"),it.optJSONObject("team")?.optString("name").orEmpty(),it.optJSONObject("all")?.optInt("played")?:0,it.optInt("goalsDiff"),it.optInt("points"),it.optJSONObject("team")?.optInt("id")?:0)}
     }
     companion object {
+        fun parseDetail(p:JSONObject,match:Match):MatchDetail {
+            val parsed=parse(p)?:return MatchDetail()
+            if(parsed.id!=match.id||!equivalent(parsed,match))return MatchDetail()
+            fun isTeam(name:String)=sameTeam(name,match.home)||sameTeam(name,match.away)
+            val events=p.optJSONArray("events")?.objects().orEmpty().mapNotNull{e->
+                val t=e.optJSONObject("time")?:JSONObject()
+                val elapsed=t.intOrNull("elapsed")?.takeIf{it>=0}?.toString().orEmpty()
+                val extra=t.intOrNull("extra")?.takeIf{it>0}
+                val type=e.optString("type").takeUnless{it.isBlank()||it=="null"}?:return@mapNotNull null
+                val team=e.optJSONObject("team")?.optString("name").orEmpty()
+                if(!isTeam(team))return@mapNotNull null
+                Event(elapsed+if(elapsed.isNotEmpty()&&extra!=null)"+$extra" else "",type,
+                    e.optJSONObject("player")?.optString("name").orEmpty().takeUnless{it=="null"}.orEmpty(),team,e.optString("detail").takeUnless{it=="null"}.orEmpty())
+            }
+            val lineups=p.optJSONArray("lineups")?.objects().orEmpty().mapNotNull{l->
+                val team=l.optJSONObject("team")?.optString("name").orEmpty()
+                if(!isTeam(team))return@mapNotNull null
+                fun players(k:String)=l.optJSONArray(k)?.objects().orEmpty().mapNotNull{it.optJSONObject("player")}.mapNotNull player@{
+                    val name=it.optString("name").takeUnless{it.isBlank()||it=="null"}?:return@player null
+                    ListedPlayer(name,it.intOrNull("number"),it.optString("grid").takeUnless{it=="null"}.orEmpty())
+                }
+                val start=players("startXI")
+                if(start.isEmpty())return@mapNotNull null
+                TeamLineup(team,l.optString("formation").takeUnless{it=="null"}.orEmpty(),start.map{it.name},players("substitutes").map{it.name},start)
+            }
+            val all=p.optJSONArray("statistics")?.objects().orEmpty()
+            fun stats(team:String)=all.singleOrNull{sameTeam(it.optJSONObject("team")?.optString("name").orEmpty(),team)}
+                ?.optJSONArray("statistics")?.objects().orEmpty().mapNotNull{row->
+                    val label=row.optString("type").takeUnless{it.isBlank()||it=="null"}?:return@mapNotNull null
+                    label to if(row.isNull("value"))"—" else row.optString("value").takeUnless{it.isBlank()||it=="null"}?:"—"
+                }.toMap()
+            val h=stats(match.home);val a=stats(match.away)
+            return MatchDetail(events.distinct(),lineups.distinctBy{normalize(it.team)},(h.keys+a.keys).map{TeamStats(it,h[it]?:"—",a[it]?:"—")}.filter{it.home!="—"||it.away!="—"})
+        }
         fun parse(o:JSONObject):Match? {
             val f=o.optJSONObject("fixture")?:return null;val teams=o.optJSONObject("teams")?:return null
             val h=teams.optJSONObject("home")?:return null;val a=teams.optJSONObject("away")?:return null

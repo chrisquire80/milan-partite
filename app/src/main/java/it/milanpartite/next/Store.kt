@@ -98,7 +98,7 @@ class Store(context:Context){
 object Repository {
     private val lock=Mutex()
     private var lastAttempt=0L
-    private val details=mutableMapOf<String,Pair<Long,MatchDetail>>()
+    private val details=linkedMapOf<String,Pair<Match,MatchDetail>>()
     private var tableCache:Pair<Long,List<Standing>>?=null
     private fun providers(s:Store):List<Provider> = buildList{
         val key=s.secret("football")
@@ -173,16 +173,43 @@ object Repository {
         }
     }
     private fun nextUtcDay()=java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-    suspend fun detail(context:Context,m:Match):MatchDetail=withContext(Dispatchers.IO){
+    suspend fun detail(context:Context,m:Match,force:Boolean=false):MatchDetail=withContext(Dispatchers.IO){
         lock.withLock{
-            val key=m.source+":"+m.id;val now=System.currentTimeMillis()
-            details[key]?.takeIf{now-it.first<if(m.live)120000 else 3600000}?.let{return@withLock it.second}
-            val candidates=providers(Store(context)).filter{it.name==m.source||(it.name=="LiveScore MCP"&&m.liveScoreId.isNotBlank())}.sortedBy{if(it.name==m.source)0 else 1}
-            for(p in candidates){
-                val detail=runCatching{p.detail(m)}.getOrNull()?:continue
-                if(detail.events.isNotEmpty()||detail.lineups.isNotEmpty()||detail.stats.isNotEmpty()){details[key]=now to detail;return@withLock detail}
+            val store=Store(context);val key=detailKey(m);val now=System.currentTimeMillis()
+            val old=details[key]?.takeIf{equivalent(it.first,m)}
+            val phaseChanged=old?.first?.let{it.status!=m.status||it.homeGoals!=m.homeGoals||it.awayGoals!=m.awayGoals}==true
+            old?.second?.let{
+                val age=now-it.attemptedAt
+                if(age in 0L..29_999L||(!force&&!phaseChanged&&age in 0L until matchCenterCacheMillis(m,now)))return@withLock it
             }
-            MatchDetail()
+            val candidates=providers(store).filter{p->
+                p.name==m.source ||
+                (p.name=="LiveScore MCP"&&m.liveScoreId.isNotBlank()) ||
+                (p.name=="API-Football"&&m.kickoff>0&&kotlin.math.abs(now-m.kickoff)<86_400_000L&&(store.remaining?:100)>10)
+            }.sortedBy{if(it.name==m.source)0 else if(it.name=="LiveScore MCP")1 else 2}
+            var fresh=MatchDetail()
+            for(p in candidates){
+                // Before kickoff there cannot be meaningful live stats/chronology yet; only try to fill lineups.
+                if(fresh.complete || (m.scheduled&&fresh.lineups.size>=2&&fresh.lineups.all{it.starters.size>=11}))break
+                try{
+                    val providerMatch=if(p.name=="API-Football"&&m.source!=p.name){
+                        val located=p.live(m).first.singleOrNull{equivalent(it,m)}?:continue
+                        if(store.remaining!=null&&store.remaining!!<=0)continue
+                        located
+                    }else m
+                    val value=p.detail(providerMatch)
+                    fresh=addDetailSection(fresh,value,p.name,System.currentTimeMillis())
+                }catch(e:Exception){
+                    if(e is kotlinx.coroutines.CancellationException)throw e
+                    if(p.name=="API-Football"&&e is ApiFailure&&e.code==429){
+                        store.cooldown=if(store.remaining!=null&&store.remaining!!<=0)nextUtcDay() else now+15*60_000
+                    }
+                }
+            }
+            val result=retainMissingSections(fresh,old?.second,System.currentTimeMillis())
+            details[key]=m to result
+            if(details.size>40)details.remove(details.keys.first())
+            result
         }
     }
     suspend fun standings(context:Context):List<Standing> = withContext(Dispatchers.IO){

@@ -50,7 +50,13 @@ data class Event(val minute:String,val type:String,val player:String,val team:St
 data class ListedPlayer(val name:String,val number:Int?,val grid:String)
 data class TeamLineup(val team:String,val formation:String,val starters:List<String>,val substitutes:List<String>,val positioned:List<ListedPlayer> = emptyList())
 data class TeamStats(val label:String,val home:String,val away:String)
-data class MatchDetail(val events:List<Event> = emptyList(),val lineups:List<TeamLineup> = emptyList(),val stats:List<TeamStats> = emptyList())
+enum class DetailSection { EVENTS, STATS, LINEUPS }
+data class DetailOrigin(val source:String,val observedAt:Long)
+data class MatchDetail(val events:List<Event> = emptyList(),val lineups:List<TeamLineup> = emptyList(),val stats:List<TeamStats> = emptyList(),
+    val origins:Map<DetailSection,DetailOrigin> = emptyMap(), val attemptedAt:Long=0, val cachedSections:Set<DetailSection> = emptySet()) {
+    val hasData get()=events.isNotEmpty()||lineups.isNotEmpty()||stats.isNotEmpty()
+    val complete get()=events.isNotEmpty()&&stats.isNotEmpty()&&lineups.size>=2&&lineups.all{it.starters.size>=11}
+}
 data class Standing(val rank:Int,val team:String,val played:Int,val difference:Int,val points:Int,val logoId:Int=0)
 data class Snapshot(val matches:List<Match> = emptyList(),val updated:Long=0,val source:String="",val remaining:Int?=null,val note:String="",val stale:Boolean=false) {
     val active get()=matches.firstOrNull{it.live}
