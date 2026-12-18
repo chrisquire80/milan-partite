@@ -72,7 +72,7 @@ class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);enableEdgeToEdge()
         launchTarget=intent.getStringExtra("milan_target")
-        Notifications.channels(this);SyncWorker.schedule(this);UpdateWorker.schedule(this)
+        Notifications.channels(this);SyncWorker.schedule(this);UpdateWorker.schedule(this);MatchDayWorker.schedule(this)
         setContent{
             MaterialTheme(colorScheme=darkColorScheme(primary=Red,onPrimary=Color.White,background=Bg,surface=Panel,onSurface=White,onSurfaceVariant=Muted,secondary=Color(0xFFF2A5AE),outline=Line,surfaceVariant=Panel,primaryContainer=Color(0xFF41202A),onPrimaryContainer=White)){
                 MilanApp(this)
@@ -95,19 +95,18 @@ private fun MilanApp(activity:MainActivity){
     val scope=rememberCoroutineScope()
     val snackbar=remember{SnackbarHostState()}
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
-    fun refresh(force:Boolean=false){
+    fun refresh(force:Boolean=false,silent:Boolean=false){
         if(busy)return
         scope.launch{
             busy=true
-            try{snap=Repository.refresh(activity,force=force);if(snap.note.isNotBlank())message=snap.note}
+            try{snap=Repository.refresh(activity,force=force);if(!silent&&snap.note.isNotBlank())message=snap.note}
             finally{busy=false}
         }
     }
     fun spoiler(v:Boolean){
         noSpoiler=v;store.noSpoiler=v;revealed=false
         MatchWidget.refresh(activity)
-        if(v){activity.getSystemService(android.app.NotificationManager::class.java).cancelAll()
-            activity.stopService(Intent(activity,MatchPollService::class.java))}
+        // Store clears old spoiler notifications and Telegram queue for every entry point.
     }
     fun monitor(){
         if(Build.VERSION.SDK_INT>=33&&!Notifications.allowed(activity)){
@@ -149,7 +148,7 @@ private fun MilanApp(activity:MainActivity){
                 else Image(painterResource(R.drawable.ic_diavolo_app),contentDescription=null,modifier=Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)){
-                    Text(if(selected==null)"Milan Partite" else "Dettaglio partita",fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
+                    Text(if(selected==null)"Milan Partite" else "Centro partita",fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
                     if(selected==null)Text("v${BuildConfig.VERSION_NAME}",color=Muted,fontSize=10.sp)
                 }
                 if(selected==null)IconButton(onClick={refresh(true)},enabled=!busy){
@@ -174,7 +173,7 @@ private fun MilanApp(activity:MainActivity){
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(horizontal=16.dp).padding(top=14.dp,bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             val chosen=selected?.let{original->snap.matches.firstOrNull{equivalent(it,original)}?:original}
             if(chosen!=null){
-                DetailView(activity,chosen,noSpoiler&&!revealed&&!chosen.scheduled,onReveal={revealed=true},onCalendar={calendar(chosen)})
+                DetailView(activity,chosen,noSpoiler&&!revealed,onReveal={revealed=true},onCalendar={calendar(chosen)},onRefreshMatch={force->refresh(force,silent=!force)})
             }else when(tab){
                 "Home"->{
                     pendingUpdate?.let{u->
@@ -205,7 +204,7 @@ private fun MilanApp(activity:MainActivity){
                         OutlinedButton(onClick={activity.stopService(Intent(activity,MatchPollService::class.java));message="Monitoraggio terminato"},modifier=Modifier.weight(1f)){Text("Ferma")}
                     }
                     if(!noSpoiler||revealed)RecentForm(snap.matches)
-                    snap.next?.takeIf{it!=main}?.let{Heading("Prossima partita");MatchCard(it,noSpoiler&&!revealed,{selected=it});OutlinedButton(onClick={calendar(it)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}}
+                    snap.next?.takeIf{it!=main}?.let{Heading("Prossima partita");MatchCard(it,noSpoiler&&!revealed,{selected=it;revealed=false});OutlinedButton(onClick={calendar(it)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}}
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Heading("Ultimi risultati",Modifier.weight(1f))
                         TextButton(onClick={tab="Partite"}){Text("Vedi tutte");Icon(Icons.Default.KeyboardArrowRight,null,modifier=Modifier.size(18.dp))}
@@ -252,7 +251,23 @@ private fun MilanApp(activity:MainActivity){
                         var goals by remember{mutableStateOf(store.goalEnabled)}
                         Toggle("Gol e fine partita",goals){goals=it;store.goalEnabled=it}
                         Button(onClick={if(Build.VERSION.SDK_INT>=33)permission.launch(Manifest.permission.POST_NOTIFICATIONS) else message="Notifiche disponibili"}){Text("Permessi notifiche")}
-                        Text("Live Updates: Android può promuovere la notifica durante il monitoraggio. Non è garantita la visualizzazione sullo smartwatch.",color=Muted,fontSize=13.sp)
+                        var compact by remember{mutableStateOf(store.compactWatchAlerts)}
+                        Toggle("Avvisi compatti per smartwatch",compact){compact=it;store.compactWatchAlerts=it}
+                        Text("Lo smartwatch può riprodurre le notifiche del telefono. Risultati nascosti con No spoiler; la visibilità a schermo bloccato dipende anche dalle impostazioni Android e dell'orologio.",color=Muted,fontSize=13.sp)
+                        Text("Live Updates: Android può promuovere la notifica durante il monitoraggio.",color=Muted,fontSize=13.sp)
+                    }
+                    Section("Match Day"){
+                        var active by remember{mutableStateOf(store.matchDayEnabled)}
+                        var lineup by remember{mutableStateOf(store.matchDayLineup)}
+                        var kickoff by remember{mutableStateOf(store.matchDayKickoff)}
+                        Toggle("Match Day automatico",active){active=it;store.matchDayEnabled=it
+                            if(it)MatchDayWorker.schedule(activity,snap) else MatchDayWorker.stop(activity)}
+                        if(active){
+                            Toggle("Formazione disponibile",lineup){lineup=it;store.matchDayLineup=it}
+                            Toggle("Calcio d'inizio confermato",kickoff){kickoff=it;store.matchDayKickoff=it}
+                            Text("Prima della partita cerca la formazione, se fornita dalla fonte. Durante la partita aggiorna gol e finale secondo i tuoi avvisi. Con No spoiler gli avvisi di diretta restano nascosti.",color=Muted,fontSize=13.sp)
+                            Text("Android può ritardare gli aggiornamenti in background. Per seguire la diretta più frequentemente, usa Segui live.",color=Muted,fontSize=12.sp)
+                        }else Text("Restano disponibili il monitoraggio manuale e i normali promemoria.",color=Muted,fontSize=13.sp)
                     }
                     Section("Monitoraggio live"){
                         Text("Il monitoraggio è disponibile da 30 minuti prima della partita.",color=Muted,fontSize=13.sp)
@@ -427,24 +442,113 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
 @Composable private fun Toggle(label:String,checked:Boolean,onChange:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,onChange)}
 }
-@Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,onReveal:()->Unit,onCalendar:()->Unit){
+@Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:(Boolean)->Unit){
     MatchCard(m,hidden,{},hero=true,interactive=false)
-    if(hidden){Button(onClick=onReveal){Text("Mostra risultato e dettagli")};return}
-    if(m.scheduled)OutlinedButton(onClick=onCalendar){Text("Aggiungi al calendario")}
-    var detail by remember(m.id,m.source){mutableStateOf(MatchDetail())}
-    var error by remember(m.id,m.source){mutableStateOf("")}
-    var loading by remember(m.id,m.source){mutableStateOf(true)}
-    var page by remember{mutableIntStateOf(0)}
-    LaunchedEffect(m.id,m.source){
-        try{detail=Repository.detail(c,m)}catch(e:Exception){if(e is CancellationException)throw e;error=if(e is ApiFailure)e.message.orEmpty() else "Dettagli non disponibili"}finally{loading=false}
+    if(m.scheduled)OutlinedButton(onClick=onCalendar,modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}
+    if(hidden){
+        Section("No spoiler"){Text("Cronaca, statistiche e formazioni sono nascoste per evitare anticipazioni.",color=Muted)
+            Button(onClick=onReveal){Text("Mostra dettagli della partita")}}
+        return
     }
-    TabRow(selectedTabIndex=page,containerColor=Panel,contentColor=Red){listOf("Cronaca","Statistiche","Formazioni").forEachIndexed{i,t->Tab(selected=page==i,onClick={page=i},text={Text(t,fontSize=12.sp)})}}
-    if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(error.isNotBlank())Text(error,color=Red)
-    if(!loading) when(page){
-        0->Section("Cronaca"){if(detail.events.isEmpty())Text("Cronaca non disponibile dalla fonte.",color=Muted);detail.events.asReversed().forEach{e->Row(verticalAlignment=Alignment.Top){Box(Modifier.width(47.dp).background(Red.copy(alpha=.12f),RoundedCornerShape(8.dp)).padding(vertical=7.dp),contentAlignment=Alignment.Center){Text("${e.minute}'",color=Red,fontSize=12.sp,fontWeight=FontWeight.Bold)};Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(listOf(e.type,e.player).filter{it.isNotBlank()}.joinToString(" · "),fontWeight=FontWeight.SemiBold,fontSize=14.sp);Text(listOf(e.team,e.detail).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)}};HorizontalDivider(color=Line)}}
-        1->Section("Statistiche"){if(detail.stats.isEmpty())Text("Statistiche non disponibili.",color=Muted);detail.stats.forEach{st->Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(st.home,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp));Text(st.label,color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f).padding(horizontal=6.dp),textAlign=TextAlign.Center);Text(st.away,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp),textAlign=TextAlign.End)};val a=st.home.removeSuffix("%").toFloatOrNull();val b=st.away.removeSuffix("%").toFloatOrNull();if(a!=null&&b!=null&&a+b>0){LinearProgressIndicator(progress={a/(a+b)},modifier=Modifier.fillMaxWidth(),color=Red,trackColor=Color(0xFF566478))}}}
-        else->{if(detail.lineups.isEmpty())Section("Formazioni"){Text("Formazioni non ancora disponibili.",color=Muted)};detail.lineups.forEach{l->Section(listOf(l.team,l.formation).filter{it.isNotBlank()}.joinToString(" · ")){Text("Titolari",fontWeight=FontWeight.Bold);Pitch(l);l.starters.forEach{Text(it)};if(l.substitutes.isNotEmpty()){HorizontalDivider();Text("Panchina",fontWeight=FontWeight.Bold);l.substitutes.forEach{Text(it,color=Muted)}}}}}
+    val key=detailKey(m)
+    var detail by remember(key){mutableStateOf(MatchDetail())}
+    var error by remember(key){mutableStateOf("")}
+    var loading by remember(key){mutableStateOf(true)}
+    var page by remember(key){mutableIntStateOf(if(m.scheduled)2 else 0)}
+    var manual by remember(key){mutableIntStateOf(0)}
+    var manualHandled by remember(key){mutableIntStateOf(0)}
+    LaunchedEffect(key,m.status,m.homeGoals,m.awayGoals,manual){
+        var force=manual>manualHandled
+        manualHandled=manual
+        while(isActive){
+            loading=true;error=""
+            try{
+                if(force||m.live)onRefreshMatch(force)
+                detail=Repository.detail(c,m,force=force)
+            }catch(e:Exception){if(e is CancellationException)throw e;error="Dettagli non aggiornati"}
+            finally{loading=false}
+            force=false
+            if(m.finished||(!m.live&&!m.scheduled))break
+            delay(matchCenterCacheMillis(m,System.currentTimeMillis()))
+        }
+    }
+    Section("Centro partita"){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text(if(m.live)"Aggiornamento automatico in diretta" else if(m.scheduled)"Le formazioni arrivano dalla fonte dati" else "Dati conclusivi della partita",
+                    color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
+                Text(if(detail.attemptedAt>0)"Ultimo controllo · "+formatDate(detail.attemptedAt) else "Dati forniti dalle fonti configurate",color=Muted,fontSize=11.sp)
+            }
+            IconButton(onClick={manual++},enabled=!loading){Icon(Icons.Default.Refresh,"Aggiorna centro partita",tint=Red)}
+        }
+        if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(error.isNotBlank())Text(error,color=Gold,fontSize=12.sp)
+        if(!loading&&!detail.hasData)Text("Nessun dettaglio disponibile dalla fonte. Non tutti i feed offrono cronaca, statistiche o formazioni.",color=Muted,fontSize=12.sp)
+    }
+    TabRow(selectedTabIndex=page,containerColor=Panel,contentColor=Red){
+        listOf("Cronaca","Statistiche","Formazioni").forEachIndexed{i,t->
+            val section=listOf(DetailSection.EVENTS,DetailSection.STATS,DetailSection.LINEUPS)[i]
+            val available=detail.origins.containsKey(section)
+            Tab(selected=page==i,onClick={page=i},text={Text(t,fontSize=12.sp,color=if(available||page==i)White else Muted)})
+        }
+    }
+    if(!loading||detail.hasData)when(page){
+        0->Section("Cronaca"){
+            DetailSource(detail,DetailSection.EVENTS)
+            if(detail.events.isEmpty())Text(if(m.scheduled)"La cronaca sarà disponibile quando la fonte pubblicherà gli eventi." else "Cronaca non disponibile dalla fonte.",color=Muted)
+            detail.events.sortedByDescending(::eventMinuteOrder).forEach{e->
+                Row(verticalAlignment=Alignment.Top){
+                    Box(Modifier.width(47.dp).background(Red.copy(alpha=.12f),RoundedCornerShape(8.dp)).padding(vertical=7.dp),contentAlignment=Alignment.Center){Text(e.minute.takeIf{it.isNotBlank()}?.let{"$it'"}?:"—",color=Red,fontSize=12.sp,fontWeight=FontWeight.Bold)}
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)){
+                        Text(listOf(eventTypeItalian(e.type),e.player).filter{it.isNotBlank()}.joinToString(" · "),fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+                        Text(listOf(e.team,eventTypeItalian(e.detail)).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)
+                    }
+                }
+                HorizontalDivider(color=Line)
+            }
+        }
+        1->Section("Statistiche"){
+            DetailSource(detail,DetailSection.STATS)
+            if(detail.stats.isEmpty())Text(if(m.scheduled)"Statistiche disponibili solo dopo il calcio d’inizio, se fornite." else "Statistiche non disponibili dalla fonte.",color=Muted)
+            else Row(Modifier.fillMaxWidth()){
+                Text(m.home,modifier=Modifier.weight(1f),fontSize=12.sp,fontWeight=FontWeight.Bold,color=Red)
+                Text(m.away,modifier=Modifier.weight(1f),textAlign=TextAlign.End,fontSize=12.sp,fontWeight=FontWeight.Bold,color=Muted)
+            }
+            detail.stats.forEach{st->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text(st.home,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp))
+                    Text(statLabelItalian(st.label),color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f).padding(horizontal=6.dp),textAlign=TextAlign.Center)
+                    Text(st.away,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp),textAlign=TextAlign.End)
+                }
+                comparableStatRatio(st.home,st.away)?.let{ratio->LinearProgressIndicator(progress={ratio},modifier=Modifier.fillMaxWidth(),color=Red,trackColor=Color(0xFF566478))}
+            }
+        }
+        else->{
+            Section("Formazioni"){
+                DetailSource(detail,DetailSection.LINEUPS)
+                if(detail.lineups.isEmpty())Text("Formazioni non ancora disponibili dalla fonte.",color=Muted)
+                else if(detail.lineups.size<2||detail.lineups.any{it.starters.size<11})Text("Elenco parziale fornito dalla fonte. Non indica una formazione completa.",color=Gold,fontSize=12.sp)
+            }
+            detail.lineups.sortedBy{if(sameTeam(it.team,m.home))0 else 1}.forEach{l->
+                Section(listOf(l.team,l.formation).filter{it.isNotBlank()}.joinToString(" · ")){
+                    Text(if(l.starters.size>=11)"Titolari" else "Giocatori disponibili",fontWeight=FontWeight.Bold)
+                    Pitch(l)
+                    l.starters.forEach{player->Text(player)}
+                    if(l.substitutes.isNotEmpty()){
+                        HorizontalDivider();Text("Panchina",fontWeight=FontWeight.Bold)
+                        l.substitutes.forEach{Text(it,color=Muted)}
+                    }
+                }
+            }
+        }
+    }
+}
+@Composable private fun DetailSource(detail:MatchDetail,section:DetailSection){
+    detail.origins[section]?.let{origin->
+        val cached=section in detail.cachedSections
+        Text((if(cached)"Ultimo dato disponibile" else "Fonte")+": "+origin.source+" · "+formatDate(origin.observedAt),
+            fontSize=11.sp,color=if(cached)Gold else Muted)
     }
 }
 @Composable private fun Pitch(l:TeamLineup){

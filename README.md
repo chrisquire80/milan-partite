@@ -14,7 +14,8 @@ Debug: APK installabile di test. Release: APK non firmato salvo configurazione e
 - Opzionale: una chiave football-data.org, e/o URL HTTPS di un feed autorizzato con formato `{"matches":[...]}`. Il feed deve usare lo schema di Match.json in Models.kt; non invia chiavi API a terzi. Non è incluso un connettore LiveScore privato; nessun scraping. Le fonti secondarie possono avere dati in ritardo, copertura e dettagli limitati.
 - Telegram: creare un bot con BotFather, avviare la chat, inserire token e chat ID; salvare e fare test. Zepp deve essere configurato per inoltrare Telegram. Le chiavi sono cifrate con Android Keystore.
 - Segui live è un servizio in primo piano avviato dall'utente, durante la finestra partita. WorkManager aggiorna periodicamente il calendario; non garantisce aggiornamenti live a schermo spento senza il servizio attivo. I Live Updates richiedono l'approvazione del sistema. Il promemoria usa l'allarme esatto se autorizzato, altrimenti approssimativo.
-- No Spoiler nasconde il risultato, sospende gli eventi e chiude il servizio quando attivato. Si può riavviare il monitoraggio nascosto. Il widget apre l'app per mostrare il dato.
+- Match Day si configura in Avvisi. Cerca le formazioni prima della partita, rileva il calcio d’inizio e aggiorna gol e finale con i dati disponibili. Android può differire il lavoro in background; per aggiornamenti più frequenti avvia Segui live. Gli avvisi compatti seguono le impostazioni di inoltro dello smartwatch, senza app separata.
+- No spoiler nasconde risultato, cronaca, statistiche e formazioni nel Centro partita finché non li mostri. Blocca gli avvisi di inizio, gol e risultato; l’avviso neutro di disponibilità della formazione non mostra punteggio né giocatori. L’attivazione rimuove le notifiche presenti sul telefono e chiude il monitoraggio.
 - Backup JSON esporta solo preferenze non sensibili; le credenziali vanno reimmesse. Nessuna migrazione automatica dall'APK 1.x.
 
 ## Firma stabile
