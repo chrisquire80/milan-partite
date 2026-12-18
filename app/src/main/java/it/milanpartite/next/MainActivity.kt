@@ -257,9 +257,10 @@ private fun MilanApp(activity:MainActivity){
                         var lockScore by remember{mutableStateOf(store.lockScreenScore)}
                         Toggle("Mostra punteggio a schermo bloccato",lockScore){lockScore=it;store.lockScreenScore=it
                             if(!it)message="Diretta rimossa: riavvia Segui live per continuare privatamente."}
-                        Text("Consenso separato: No Spoiler ha sempre la precedenza. Android può comunque nascondere le notifiche.",color=Muted,fontSize=13.sp)
+                        Text("Consenso separato: abilita anche il punteggio nella pillola. Senza consenso la pillola mostra solo LIVE. No Spoiler ha sempre la precedenza.",color=Muted,fontSize=13.sp)
                         var popup by remember{mutableStateOf(store.floatingGoals)}
-                        Toggle("Canale flottante dedicato ai gol",popup){popup=it;store.floatingGoals=it}
+                        Toggle("Avviso flottante per i gol",popup){popup=it;store.floatingGoals=it}
+                        Text("Se disattivato, i gol usano il canale normale. La visualizzazione dipende dalle impostazioni Android.",color=Muted,fontSize=13.sp)
                         if(popup)OutlinedButton(onClick={
                             runCatching{activity.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,activity.packageName).putExtra(Settings.EXTRA_CHANNEL_ID,"goal_popup"))}.onFailure{message="Impostazioni canale non disponibili"}
                         }){Text("Impostazioni avviso gol")}

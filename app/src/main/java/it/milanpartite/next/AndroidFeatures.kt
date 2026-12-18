@@ -24,9 +24,11 @@ object Notifications{
             NotificationChannel("events","Gol e fine partita",NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel("reminders","Promemoria",NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("matchday","Match Day · formazioni e calcio d\'inizio",NotificationManager.IMPORTANCE_DEFAULT)))
-        if(n.getNotificationChannel("goal_popup")==null){
-            val old=n.getNotificationChannel("events")
-            n.createNotificationChannel(NotificationChannel("goal_popup","Gol · avviso flottante",minOf(NotificationManager.IMPORTANCE_HIGH,old.importance)).apply{
+        val old=n.getNotificationChannel("events")
+        for((id,title,importance) in listOf(
+                Triple("goal_popup","Gol · avviso flottante",NotificationManager.IMPORTANCE_HIGH),
+                Triple("goal_normal","Gol · notifica normale",NotificationManager.IMPORTANCE_DEFAULT))){
+            if(n.getNotificationChannel(id)==null)n.createNotificationChannel(NotificationChannel(id,title,minOf(importance,old.importance)).apply{
                 setSound(old.sound,old.audioAttributes);enableVibration(old.shouldVibrate())
             })
         }
@@ -69,7 +71,7 @@ object Notifications{
             val manager=c.getSystemService(NotificationManager::class.java)
             // Preserve a previously disabled event channel; never bypass the user's choice.
             if(manager.getNotificationChannel("events").importance==NotificationManager.IMPORTANCE_NONE)return@withAlertPreferences
-            val channel=if(goalPopup(change,store.floatingGoals))"goal_popup" else "events"
+            val channel=when{goalPopup(change,store.floatingGoals)->"goal_popup";change==Change.GOAL->"goal_normal";else->"events"}
             val showOnLock=store.lockScreenScore
             val b=NotificationCompat.Builder(c,channel)
                 .setSmallIcon(R.drawable.ic_diavolo_notification).setColor(android.graphics.Color.rgb(238,51,70))

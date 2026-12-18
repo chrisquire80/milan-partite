@@ -12,7 +12,7 @@ fun liveSurface(snapshot:Snapshot,match:Match?,now:Long,hidden:Boolean,lockScore
     val short=if(known&&sameTeam(match.home,"AC Milan"))"M${match.homeGoals}-${match.awayGoals}"
         else if(known&&sameTeam(match.away,"AC Milan"))"M${match.awayGoals}-${match.homeGoals}" else "LIVE"
     val promote=promotionAllowed&&!stale
-    return LiveSurface("${match.home} ${match.score} ${match.away}",body,lockScore&&known,promote,if(promote)short.takeIf{it.length<=6}?:"LIVE" else null)
+    return LiveSurface("${match.home} ${match.score} ${match.away}",body,lockScore&&known,promote,if(promote)if(lockScore)short.takeIf{it.length<=6}?:"LIVE" else "LIVE" else null)
 }
 /** A correction/final is never routed as a goal popup. */
 fun goalPopup(change:Change,enabled:Boolean)=change==Change.GOAL&&enabled

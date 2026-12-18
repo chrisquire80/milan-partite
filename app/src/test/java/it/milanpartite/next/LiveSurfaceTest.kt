@@ -12,6 +12,7 @@ class LiveSurfaceTest {
     }
     @Test fun privacyDefaultAndNoSpoiler(){
         assertFalse(liveSurface(s(),m,now,false,false,true).publicScore)
+        assertEquals("LIVE",liveSurface(s(),m,now,false,false,true).chip)
         val x=liveSurface(s(),m,now,true,true,true)
         assertFalse(x.publicScore); assertFalse(x.promote); assertNull(x.chip); assertFalse(x.title.contains("2"))
     }

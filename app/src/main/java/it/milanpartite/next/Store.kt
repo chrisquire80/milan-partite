@@ -57,7 +57,7 @@ class Store(context:Context){
                 app.stopService(android.content.Intent(app,MatchPollService::class.java))
                 val manager=app.getSystemService(android.app.NotificationManager::class.java)
                 manager.cancel(Notifications.LIVE)
-                manager.activeNotifications.filter{it.notification.channelId in setOf("events","goal_popup")&&it.notification.visibility==android.app.Notification.VISIBILITY_PUBLIC}.forEach{manager.cancel(it.tag,it.id)}
+                manager.activeNotifications.filter{it.notification.channelId in setOf("events","goal_popup","goal_normal")&&it.notification.visibility==android.app.Notification.VISIBILITY_PUBLIC}.forEach{manager.cancel(it.tag,it.id)}
             }
         }}
     var floatingGoals:Boolean get()=p.getBoolean("floatingGoals",true)
