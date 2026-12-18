@@ -52,3 +52,6 @@ fun decodeMatchDayReceipts(raw:String):List<MatchDayReceipt> = runCatching{
 }.getOrDefault(emptyList())
 fun appendMatchDayReceipt(rows:List<MatchDayReceipt>,m:Match,event:MatchDayEvent,now:Long):List<MatchDayReceipt> =
     (rows.filter{now-it.at in 0..7*24*60*MINUTE}+MatchDayReceipt(m,event,now)).takeLast(40)
+
+/** Collapse overdue WorkManager slots released in a burst, using monotonic time. */
+fun coalesceMatchDayWork(previousElapsed:Long,nowElapsed:Long)=previousElapsed>=0&&nowElapsed-previousElapsed in 0..MINUTE

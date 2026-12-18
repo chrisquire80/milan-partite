@@ -8,6 +8,13 @@ class MatchDayTest {
     private val start=1_800_000_000_000L
     private val scheduled=Match("alpha","Serie A",start,"AC Milan","AS Roma",null,null,"NS",null,source="one")
     private val live=scheduled.copy(homeGoals=0,awayGoals=0,status="1H",minute=1)
+    @Test fun overdueSlotsAreCoalesced(){
+        assertFalse(coalesceMatchDayWork(-1L,100L))
+        assertTrue(coalesceMatchDayWork(100L,101L))
+        assertTrue(coalesceMatchDayWork(100L,60100L))
+        assertFalse(coalesceMatchDayWork(100L,60101L))
+        assertFalse(coalesceMatchDayWork(100L,99L))
+    }
     @Test fun boundedSlots(){
         assertEquals(start-75*minute,nextMatchDayCheck(scheduled,start-100*minute))
         assertEquals(start-67*minute,nextMatchDayCheck(scheduled,start-75*minute))
