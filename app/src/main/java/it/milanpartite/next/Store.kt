@@ -48,6 +48,20 @@ class Store(context:Context){
         set(v){setAlertPreference("matchDayLineup",v,false)}
     var matchDayKickoff:Boolean get()=p.getBoolean("matchDayKickoff",true)
         set(v){setAlertPreference("matchDayKickoff",v,false)}
+    // Never import a lock screen disclosure setting from backup onto another phone.
+    var lockScreenScore:Boolean get()=p.getBoolean("lockScreenScore",false)
+        set(v){synchronized(outboxLock){
+            val changed=v!=lockScreenScore
+            setAlertPreference("lockScreenScore",v,false)
+            if(changed&&!v){
+                app.stopService(android.content.Intent(app,MatchPollService::class.java))
+                val manager=app.getSystemService(android.app.NotificationManager::class.java)
+                manager.cancel(Notifications.LIVE)
+                manager.activeNotifications.filter{it.notification.channelId in setOf("events","goal_popup")&&it.notification.visibility==android.app.Notification.VISIBILITY_PUBLIC}.forEach{manager.cancel(it.tag,it.id)}
+            }
+        }}
+    var floatingGoals:Boolean get()=p.getBoolean("floatingGoals",true)
+        set(v){setAlertPreference("floatingGoals",v,false)}
     var compactWatchAlerts:Boolean get()=p.getBoolean("compactWatchAlerts",true)
         set(v){setAlertPreference("compactWatchAlerts",v,false)}
     private fun receipts()=decodeMatchDayReceipts(p.getString(MATCH_DAY_RECEIPTS,"[]").orEmpty())
@@ -193,6 +207,8 @@ object Repository {
                     // The score and alert queue are already committed. A failed
                     // local notification/widget must not replay this provider result.
                     if(!store.noSpoiler&&store.goalEnabled) for((m,c) in alerts){
+                        // If the feed jumps directly to final, post a single local final notification.
+                        if(c!=Change.FINAL&&alerts.any{(other,kind)->kind==Change.FINAL&&equivalent(other,m)})continue
                         runCatching{Notifications.event(context,m,c)}
                     }
                     runCatching{Reminder.schedule(context,fresh.next)}

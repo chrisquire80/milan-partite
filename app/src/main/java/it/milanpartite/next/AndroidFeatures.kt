@@ -24,6 +24,12 @@ object Notifications{
             NotificationChannel("events","Gol e fine partita",NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel("reminders","Promemoria",NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("matchday","Match Day · formazioni e calcio d\'inizio",NotificationManager.IMPORTANCE_DEFAULT)))
+        if(n.getNotificationChannel("goal_popup")==null){
+            val old=n.getNotificationChannel("events")
+            n.createNotificationChannel(NotificationChannel("goal_popup","Gol · avviso flottante",minOf(NotificationManager.IMPORTANCE_HIGH,old.importance)).apply{
+                setSound(old.sound,old.audioAttributes);enableVibration(old.shouldVibrate())
+            })
+        }
     }
     fun open(c:Context,m:Match?=null):PendingIntent {
         val intent=Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -34,24 +40,21 @@ object Notifications{
         .setSmallIcon(R.drawable.ic_diavolo_notification).setContentTitle("Milan Partite")
         .setContentText("Apri l'app per i dettagli").setSilent(true).build()
     fun allowed(c:Context)=Build.VERSION.SDK_INT<33||ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
-    fun ongoing(c:Context,m:Match?,stale:Boolean=false):Notification{
-        val store=Store(c)
+    fun canPromote(c:Context)=Build.VERSION.SDK_INT>=36&&c.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
+    fun ongoing(c:Context,snapshot:Snapshot):Notification{
+        val store=Store(c);val m=snapshot.active
         val hidden=store.noSpoiler
-        val title=if(hidden)"Milan Partite · No Spoiler" else if(m!=null)"${m.home} ${m.score} ${m.away}" else "Milan Partite · Monitoraggio partita"
-        val body=if(hidden)"Risultato nascosto" else if(stale)"Connessione assente · ultimo dato noto" else if(m!=null)"${m.competition} · ${m.minute?.let{"$it'"}?:m.status}" else "In attesa del calcio d'inizio"
-        val b=NotificationCompat.Builder(c,"live").setSmallIcon(R.drawable.ic_diavolo_notification).setContentTitle(title).setSubText("Milan Partite").setContentText(body)
+        val surface=liveSurface(snapshot,m,System.currentTimeMillis(),hidden,store.lockScreenScore,canPromote(c))
+        val stop=PendingIntent.getService(c,9,Intent(c,MatchPollService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE)
+        val b=NotificationCompat.Builder(c,"live").setSmallIcon(R.drawable.ic_diavolo_notification)
+            .setContentTitle(surface.title).setSubText("Milan Partite").setContentText(surface.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(surface.body))
             .setColor(android.graphics.Color.rgb(238,51,70)).setCategory(NotificationCompat.CATEGORY_STATUS)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false).setContentIntent(open(c,if(hidden)null else m))
-            .setPublicVersion(publicVersion(c,"live"))
-            .setVisibility(if(hidden)NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
-            .addAction(0,"Termina",PendingIntent.getService(c,9,Intent(c,MatchPollService::class.java).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE))
-        if(m?.live==true&&!hidden&&!stale&&Build.VERSION.SDK_INT>=36){
-            val h=m.homeGoals;val a=m.awayGoals
-            val short=if(h!=null&&a!=null){
-                if(sameTeam(m.home,"AC Milan"))"MIL $h-$a" else if(sameTeam(m.away,"AC Milan"))"MIL $a-$h" else "$h-$a"
-            }else "LIVE"
-            b.setRequestPromotedOngoing(true).setShortCriticalText(short.take(12))
-        }
+            .setVisibility(if(hidden)NotificationCompat.VISIBILITY_SECRET else if(surface.publicScore)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .addAction(0,"Rimuovi diretta",stop).setDeleteIntent(stop)
+        if(!surface.publicScore)b.setPublicVersion(publicVersion(c,"live"))
+        if(surface.promote)b.setRequestPromotedOngoing(true).setShortCriticalText(surface.chip.orEmpty())
         return b.build()
     }
     fun text(m:Match,c:Change)=when(c){Change.GOAL->"⚽ Gol · ${m.home} ${m.score} ${m.away}";Change.CORRECTION->"Risultato rettificato · ${m.home} ${m.score} ${m.away}";Change.FINAL->"Fine partita · ${m.home} ${m.score} ${m.away}"}+(m.minute?.let{" · $it'"}?:"")
@@ -63,13 +66,20 @@ object Notifications{
             val title=when(change){Change.GOAL->"Gol!";Change.CORRECTION->"Risultato rettificato";Change.FINAL->"Fine partita"}
             val id=("${m.home}:${m.away}:${m.kickoff}:${m.score}:$change").hashCode()
             val concise=if(store.compactWatchAlerts)"${m.home} ${m.score} ${m.away}"+(m.minute?.let{" · $it'"}?:"") else text(m,change)
-            c.getSystemService(NotificationManager::class.java).notify(id,NotificationCompat.Builder(c,"events")
+            val manager=c.getSystemService(NotificationManager::class.java)
+            // Preserve a previously disabled event channel; never bypass the user's choice.
+            if(manager.getNotificationChannel("events").importance==NotificationManager.IMPORTANCE_NONE)return@withAlertPreferences
+            val channel=if(goalPopup(change,store.floatingGoals))"goal_popup" else "events"
+            val showOnLock=store.lockScreenScore
+            val b=NotificationCompat.Builder(c,channel)
                 .setSmallIcon(R.drawable.ic_diavolo_notification).setColor(android.graphics.Color.rgb(238,51,70))
                 .setContentTitle(if(store.compactWatchAlerts)title else "Milan Partite · $title").setSubText("Milan Partite")
                 .setContentText(concise).setStyle(NotificationCompat.BigTextStyle().bigText(text(m,change)))
-                .setCategory(NotificationCompat.CATEGORY_EVENT).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setPublicVersion(publicVersion(c,"events")).setLocalOnly(false).setOnlyAlertOnce(true)
-                .setContentIntent(open(c,m)).setAutoCancel(true).build())
+                .setCategory(NotificationCompat.CATEGORY_EVENT).setVisibility(if(showOnLock)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+                .setLocalOnly(false).setOnlyAlertOnce(true)
+                .setContentIntent(open(c,m)).setAutoCancel(true)
+            if(!showOnLock)b.setPublicVersion(publicVersion(c,channel))
+            manager.notify(id,b.build())
         }
     }
     /** Share one phone notification via Android/Wear mirroring; never send a parallel
@@ -108,19 +118,20 @@ class MatchPollService:Service(){
     private var job:Job?=null
     override fun onBind(intent:Intent?)=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action=="STOP"){stopSelf();return START_NOT_STICKY}
+        if(intent?.action=="STOP"){job?.cancel();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY}
         Notifications.channels(this)
         Store(this).withAlertPreferences{
-            ServiceCompat.startForeground(this,Notifications.LIVE,Notifications.ongoing(this,Store(this).snapshot.active),if(Build.VERSION.SDK_INT>=29)ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+            ServiceCompat.startForeground(this,Notifications.LIVE,Notifications.ongoing(this,Store(this).snapshot),if(Build.VERSION.SDK_INT>=29)ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
         }
         if(job?.isActive!=true)job=scope.launch{
-            val start=System.currentTimeMillis();var tracked=Store(this@MatchPollService).snapshot.active
+            val start=System.currentTimeMillis();var tracked=Store(this@MatchPollService).snapshot.let{it.active?:it.next?.takeIf{m->m.kickoff<=start+30*60_000}}
             while(isActive&&System.currentTimeMillis()-start<5*3600000){
                 val s=Repository.refresh(this@MatchPollService,fast=true)
-                if(tracked!=null&&s.matches.any{equivalent(it,tracked!!)&&it.finished}){stopSelf();break}
+                if(tracked!=null&&s.matches.any{equivalent(it,tracked!!)&&(it.finished||it.status in setOf("CANC","ABD","PST"))}){stopSelf();break}
                 tracked=s.active?:tracked
                 Store(this@MatchPollService).withAlertPreferences{
-                    val notification=Notifications.ongoing(this@MatchPollService,s.active,s.stale)
+                    if(!isActive||Store(this@MatchPollService).noSpoiler)return@withAlertPreferences
+                    val notification=Notifications.ongoing(this@MatchPollService,s)
                     getSystemService(NotificationManager::class.java).notify(Notifications.LIVE,notification)
                 }
                 // No continuous polling outside a plausible match window.

@@ -254,7 +254,21 @@ private fun MilanApp(activity:MainActivity){
                         var compact by remember{mutableStateOf(store.compactWatchAlerts)}
                         Toggle("Avvisi compatti per smartwatch",compact){compact=it;store.compactWatchAlerts=it}
                         Text("Lo smartwatch può riprodurre le notifiche del telefono. Risultati nascosti con No spoiler; la visibilità a schermo bloccato dipende anche dalle impostazioni Android e dell'orologio.",color=Muted,fontSize=13.sp)
-                        Text("Live Updates: Android può promuovere la notifica durante il monitoraggio.",color=Muted,fontSize=13.sp)
+                        var lockScore by remember{mutableStateOf(store.lockScreenScore)}
+                        Toggle("Mostra punteggio a schermo bloccato",lockScore){lockScore=it;store.lockScreenScore=it
+                            if(!it)message="Diretta rimossa: riavvia Segui live per continuare privatamente."}
+                        Text("Consenso separato: No Spoiler ha sempre la precedenza. Android può comunque nascondere le notifiche.",color=Muted,fontSize=13.sp)
+                        var popup by remember{mutableStateOf(store.floatingGoals)}
+                        Toggle("Canale flottante dedicato ai gol",popup){popup=it;store.floatingGoals=it}
+                        if(popup)OutlinedButton(onClick={
+                            runCatching{activity.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,activity.packageName).putExtra(Settings.EXTRA_CHANNEL_ID,"goal_popup"))}.onFailure{message="Impostazioni canale non disponibili"}
+                        }){Text("Impostazioni avviso gol")}
+                        Text(if(Build.VERSION.SDK_INT<36)"Diretta standard: la pillola richiede Android 16." else if(Notifications.canPromote(activity))"Live Updates consentiti: Android può mostrare la pillola durante Segui live." else "Live Updates non consentiti: rimane disponibile la notifica standard.",color=Muted,fontSize=13.sp)
+                        if(Build.VERSION.SDK_INT>=36)OutlinedButton(onClick={
+                            runCatching{activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,activity.packageName))}
+                                .recoverCatching{activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,activity.packageName))}
+                                .onFailure{message="Impostazioni notifiche non disponibili"}
+                        }){Text("Impostazioni Live Updates")}
                     }
                     Section("Match Day"){
                         var active by remember{mutableStateOf(store.matchDayEnabled)}

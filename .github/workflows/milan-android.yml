@@ -72,11 +72,11 @@ jobs:
           printf '%s\n' "$certs"
           printf '%s\n' "$certs" | grep -Fx 'Signer #1 certificate SHA-256 digest: cbedb64950e3f9bf0ee29d9b138dccece76e5e00defe4aa718063580c19f1fe8'
           package="$(aapt dump badging app/build/outputs/apk/debug/app-debug.apk | sed -n '/^package: /p')"
-          [[ "$package" == *"name='it.milanpartite.next.test'"* && "$package" == *"versionCode='20015'"* && "$package" == *"versionName='2.0.15-test'"* ]]
+          [[ "$package" == *"name='it.milanpartite.next.test'"* && "$package" == *"versionCode='20016'"* && "$package" == *"versionName='2.0.16-test'"* ]]
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.persistent == 'true'
         with:
-          name: milan-partite-2.0.15-test
+          name: milan-partite-2.0.16-test
           path: app/build/outputs/apk/debug/*.apk
       - name: Remove test signing material
         if: always()
