@@ -4,7 +4,7 @@ import org.junit.Test
 class LiveSurfaceTest {
     private val now=1_000_000L
     private val m=Match("id","Serie A",now-1000,"AC Milan","Como",2,1,"2H",73)
-    private fun s(m:Match=m,age:Long=0,stale:Boolean=false)=Snapshot(listOf(m),now-age,stale=stale)
+    private fun s(m:Match=this.m,age:Long=0,stale:Boolean=false)=Snapshot(listOf(m),now-age,stale=stale)
     @Test fun liveNativeScoreAndMinute(){
         val x=liveSurface(s(),m,now,false,true,true)
         assertEquals("AC Milan 2 – 1 Como",x.title); assertTrue(x.body.contains("73′"))
