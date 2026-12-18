@@ -1,7 +1,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="5dp" android:paddingBottom="5dp" android:background="@drawable/widget_background">
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-<ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_diavolo_notification" android:contentDescription="Milan Partite"/>
-<TextView android:id="@+id/widget_detail" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="#E3DCE1" android:textSize="11sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end"/>
+<ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_diavolo_app" android:importantForAccessibility="no"/>
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:orientation="vertical">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Milan Partite" android:textColor="#EE3346" android:textStyle="bold" android:textSize="11sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"/>
+<TextView android:id="@+id/widget_detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#E3DCE1" android:textSize="10sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"/>
+</LinearLayout>
 <ImageButton android:id="@+id/widget_refresh" android:layout_width="32dp" android:layout_height="32dp" android:background="@drawable/widget_refresh_background" android:src="@drawable/ic_widget_refresh" android:scaleType="centerInside" android:contentDescription="Aggiorna partita"/>
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical"><LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:paddingStart="2dp" android:paddingEnd="2dp">

@@ -179,7 +179,7 @@ private fun MilanApp(activity:MainActivity){
                 "Home"->{
                     pendingUpdate?.let{u->
                         Surface(onClick={tab="Altro"},shape=RoundedCornerShape(12.dp),color=Green.copy(alpha=.10f),border=BorderStroke(1.dp,Green.copy(alpha=.4f)),modifier=Modifier.fillMaxWidth()){
-                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Refresh,null,tint=Green,modifier=Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Text("Aggiornamento ${u.version} disponibile",color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp,modifier=Modifier.weight(1f));Icon(Icons.Default.KeyboardArrowRight,null,tint=Green)}
+                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Refresh,null,tint=Green,modifier=Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Text("Nuova versione ${u.version} disponibile",color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp,modifier=Modifier.weight(1f));Icon(Icons.Default.KeyboardArrowRight,null,tint=Green)}
                         }
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -534,28 +534,40 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
     var autoCheck by remember{mutableStateOf(UpdateMonitor.enabled(c))}
     var lastCheck by remember{mutableLongStateOf(UpdateMonitor.lastSuccess(c))}
     var downloaded by remember{mutableStateOf<java.io.File?>(null)}
-    var updating by remember{mutableStateOf(false)}
-    LaunchedEffect(Unit){while(isActive){delay(3000);if(!updating){available=UpdateMonitor.cached(c);lastCheck=UpdateMonitor.lastSuccess(c)}}}
-    Section("Aggiornamenti"){
-        Text("Versione ${BuildConfig.VERSION_NAME}")
-        Toggle("Controllo automatico",autoCheck){enabled->
-            autoCheck=enabled;UpdateMonitor.setEnabled(c,enabled)
-            if(enabled)UpdateWorker.schedule(c) else UpdateWorker.cancel(c)
+    var busyText by remember{mutableStateOf<String?>(null)}
+    var updateError by remember{mutableStateOf<String?>(null)}
+    var showNews by remember{mutableStateOf(false)}
+    val updating=busyText!=null
+    LaunchedEffect(Unit){
+        while(isActive){
+            delay(3000)
+            if(busyText==null){
+                available=UpdateMonitor.cached(c)
+                val checked=UpdateMonitor.lastSuccess(c)
+                if(checked>lastCheck)updateError=null
+                lastCheck=checked
+            }
         }
-        Text(if(lastCheck>0)"Ultimo controllo · ${formatDate(lastCheck)}" else "Non ancora controllato",color=Muted,fontSize=12.sp)
-        Text("Controllo all’avvio e periodico, senza download automatico.",color=Muted,fontSize=12.sp)
+    }
+    Section("Aggiornamento app"){
+        Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Text("Versione installata",color=Muted,fontSize=12.sp)
+            Text(BuildConfig.VERSION_NAME,color=White,fontWeight=FontWeight.Bold,fontSize=18.sp)
+        }
+        val display=updateDisplay(available?.version,lastCheck,updateError,busyText)
+        UpdateStatusPanel(display)
         Button(onClick={scope.launch{
-            updating=true
+            busyText="Controllo aggiornamenti…";updateError=null
             try{
                 downloaded=null;available=UpdateMonitor.check(c,force=true);lastCheck=UpdateMonitor.lastSuccess(c)
-                if(available==null)notify("Stai già utilizzando l’ultima versione del tuo canale")
-            }catch(e:Exception){if(e is CancellationException)throw e;notify("Controllo aggiornamento non riuscito")}
-            finally{updating=false}
-        }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text(if(updating)"Attendi…" else "Controlla aggiornamenti")}
+            }catch(e:Exception){
+                if(e is CancellationException)throw e
+                updateError="Controllo aggiornamenti non riuscito. Riprova."
+            }finally{busyText=null}
+        }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Controlla aggiornamenti")}
         available?.let{u->
-            Text("Disponibile ${u.version}",color=Green,fontWeight=FontWeight.Bold)
             Button(onClick={scope.launch{
-                updating=true
+                busyText="Preparazione aggiornamento…";updateError=null
                 try{
                     if(!c.packageManager.canRequestPackageInstalls()){
                         c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:${c.packageName}")))
@@ -564,12 +576,23 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                         val file=downloaded?:withContext(Dispatchers.IO){AppUpdates.download(c,u)}
                         downloaded=file;AppUpdates.install(c,file,u)
                     }
-                }catch(e:Exception){if(e is CancellationException)throw e;notify(if(e is ApiFailure)e.message.orEmpty() else "Installazione non riuscita")}
-                finally{updating=false}
-            }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Scarica e installa")}
+                }catch(e:Exception){
+                    if(e is CancellationException)throw e
+                    updateError=if(e is ApiFailure)e.message?.takeIf{it.isNotBlank()}?:"Installazione non riuscita" else "Installazione non riuscita"
+                }finally{busyText=null}
+            }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Aggiorna")}
         }
+        OutlinedButton(onClick={showNews=true},modifier=Modifier.fillMaxWidth()){Text("Novità")}
+        HorizontalDivider(color=Line)
+        Toggle("Controllo automatico",autoCheck){enabled->
+            autoCheck=enabled;UpdateMonitor.setEnabled(c,enabled)
+            if(enabled)UpdateWorker.schedule(c) else UpdateWorker.cancel(c)
+        }
+        Text(if(lastCheck>0)"Ultimo controllo riuscito · ${formatDate(lastCheck)}" else "Nessun controllo riuscito",color=Muted,fontSize=12.sp)
+        Text("Controllo all’avvio e periodico, senza download automatico.",color=Muted,fontSize=12.sp)
         Text("Il controllo include le versioni di collaudo compatibili. Il file viene verificato prima dell’installazione; Android chiederà conferma.",color=Muted,fontSize=13.sp)
     }
+    if(showNews)ChangelogDialog(onDismiss={showNews=false})
     Section("Fonti dati"){
         Text("LiveScore MCP · attivo automaticamente",color=Green)
         OutlinedButton(onClick={c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://football-mania.com/team/ac-milan-11938")))}){Text("Fonte dati Football Mania")}
@@ -590,4 +613,48 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         OutlinedButton(onClick={export.launch("milan-partite-preferenze.json")},modifier=Modifier.fillMaxWidth()){Text("Esporta")}
         OutlinedButton(onClick={restore.launch(arrayOf("application/json","text/plain"))},modifier=Modifier.fillMaxWidth()){Text("Importa")}
     }
+}
+
+@Composable private fun UpdateStatusPanel(display:UpdateDisplay){
+    val tone=when(display.kind){
+        UpdateStatusKind.AVAILABLE->Red
+        UpdateStatusKind.CURRENT->Green
+        UpdateStatusKind.ERROR->Gold
+        UpdateStatusKind.BUSY,UpdateStatusKind.UNKNOWN->Muted
+    }
+    Surface(
+        modifier=Modifier.fillMaxWidth(),
+        shape=RoundedCornerShape(12.dp),
+        color=tone.copy(alpha=.10f),
+        border=BorderStroke(1.dp,tone.copy(alpha=.35f))
+    ){
+        Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+            if(display.kind==UpdateStatusKind.BUSY)CircularProgressIndicator(Modifier.size(16.dp),color=Red,strokeWidth=2.dp)
+            Text(display.text,color=if(display.kind==UpdateStatusKind.UNKNOWN)Muted else White,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+        }
+    }
+}
+@Composable private fun ChangelogDialog(onDismiss:()->Unit){
+    AlertDialog(
+        onDismissRequest=onDismiss,
+        title={Text("Novità",fontWeight=FontWeight.Bold)},
+        text={
+            Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                milanChangelog.forEachIndexed{index,release->
+                    if(index>0)HorizontalDivider(color=Line)
+                    Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+                        Text(release.version,color=Red,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                        Text(release.date,color=Muted,fontSize=12.sp)
+                        release.items.forEach{item->
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                Text("•",color=Red,fontWeight=FontWeight.Bold)
+                                Text(item,color=White,fontSize=13.sp,modifier=Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton={TextButton(onClick=onDismiss){Text("Chiudi")}}
+    )
 }

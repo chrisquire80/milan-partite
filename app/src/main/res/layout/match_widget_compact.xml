@@ -5,6 +5,10 @@
 </FrameLayout>
 <TextView android:id="@+id/widget_home_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="10sp" android:includeFontPadding="false" android:layout_marginTop="1dp"/>
 </LinearLayout><LinearLayout android:layout_width="0dp" android:layout_weight="1.55" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:paddingBottom="1dp">
+<ImageView android:layout_width="10dp" android:layout_height="10dp" android:src="@drawable/ic_diavolo_app" android:importantForAccessibility="no"/>
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:text="Milan" android:contentDescription="Milan Partite" android:textColor="#EE3346" android:textSize="9sp" android:textStyle="bold" android:includeFontPadding="false" android:singleLine="true"/>
+</LinearLayout>
 <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFB567" android:textSize="9sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false"/>
 <TextView android:id="@+id/widget_score" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="2dp"/>
 <Chronometer android:id="@+id/widget_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFB567" android:textSize="14sp" android:textStyle="bold" android:singleLine="true" android:includeFontPadding="false" android:visibility="gone"/>

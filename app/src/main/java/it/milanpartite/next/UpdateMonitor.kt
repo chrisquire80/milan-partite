@@ -64,7 +64,7 @@ object UpdateMonitor {
         val intent=Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("milan_target","updates")
         val pending=PendingIntent.getActivity(c,43,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(NOTIFICATION,NotificationCompat.Builder(c,CHANNEL)
-            .setSmallIcon(R.drawable.ic_diavolo_notification).setContentTitle("Milan Partite ${u.version} disponibile")
+            .setSmallIcon(R.drawable.ic_diavolo_notification).setContentTitle("Milan Partite · Nuova versione ${u.version} disponibile").setSubText("Milan Partite")
             .setContentText("Apri per verificare e installare l'aggiornamento.").setContentIntent(pending)
             .setAutoCancel(true).setColor(android.graphics.Color.rgb(238,51,70)).build())
         p.edit().putLong("notified_code",u.code).apply()
