@@ -18,6 +18,8 @@ Debug: APK installabile di test. Release: APK non firmato salvo configurazione e
 - No spoiler nasconde risultato, cronaca, statistiche e formazioni nel Centro partita finché non li mostri. Blocca gli avvisi di inizio, gol e risultato; l’avviso neutro di disponibilità della formazione non mostra punteggio né giocatori. L’attivazione rimuove le notifiche presenti sul telefono e chiude il monitoraggio.
 - Backup JSON esporta solo preferenze non sensibili; le credenziali vanno reimmesse. Nessuna migrazione automatica dall'APK 1.x.
 
+- Un breve accento rosso sul punteggio appare solo per un singolo gol rilevato tra due osservazioni fresche della stessa partita durante la sessione visibile. Non viene riprodotto all'apertura, in No spoiler, su dati vecchi, rettifiche o quando le animazioni di sistema sono disattivate. Il punteggio resta immediatamente leggibile; notifiche e widget sono invariati.
+
 ## Firma stabile
 Generare un keystore su un proprio computer con Android Studio o `keytool`, salvare due copie cifrate offline, e NON inserirlo in GitHub o nel repository. Impostare la variabile MILAN_SIGNING_PROPERTIES sul percorso assoluto di un file privato contenente storeFile (percorso assoluto al keystore), storePassword, keyAlias, keyPassword. Eseguire assembleRelease e verificare la firma con apksigner. Il debug firmato con una chiave generata localmente è esclusivamente per collaudo; non è una firma di produzione. Non pubblicare password, token o keystore.
 

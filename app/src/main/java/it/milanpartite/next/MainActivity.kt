@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.time.Instant
@@ -84,6 +86,16 @@ class MainActivity:ComponentActivity(){
 @Composable
 private fun MilanApp(activity:MainActivity){
     val store=remember{Store(activity)}
+    // Each foreground session has its own baseline; never animate a cached score on resume.
+    var visibleSince by remember(activity){mutableLongStateOf(if(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))System.currentTimeMillis() else 0L)}
+    DisposableEffect(activity){
+        val observer=LifecycleEventObserver{_,event->
+            if(event==Lifecycle.Event.ON_RESUME)visibleSince=System.currentTimeMillis()
+            if(event==Lifecycle.Event.ON_PAUSE)visibleSince=0L
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose{activity.lifecycle.removeObserver(observer)}
+    }
     var pendingUpdate by remember{mutableStateOf(UpdateMonitor.cached(activity))}
     var snap by remember{mutableStateOf(store.snapshot)}
     var tab by remember{mutableStateOf("Home")}
@@ -173,7 +185,7 @@ private fun MilanApp(activity:MainActivity){
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(horizontal=16.dp).padding(top=14.dp,bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             val chosen=selected?.let{original->snap.matches.firstOrNull{equivalent(it,original)}?:original}
             if(chosen!=null){
-                DetailView(activity,chosen,noSpoiler&&!revealed,onReveal={revealed=true},onCalendar={calendar(chosen)},onRefreshMatch={force->refresh(force,silent=!force)})
+                DetailView(activity,chosen,noSpoiler&&!revealed,snap,if(noSpoiler)0L else visibleSince,onReveal={revealed=true},onCalendar={calendar(chosen)},onRefreshMatch={force->refresh(force,silent=!force)})
             }else when(tab){
                 "Home"->{
                     pendingUpdate?.let{u->
@@ -195,7 +207,7 @@ private fun MilanApp(activity:MainActivity){
                     if(noSpoiler)Row(verticalAlignment=Alignment.CenterVertically){Text("Risultati e classifica nascosti",color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={revealed=!revealed}){Text(if(revealed)"Nascondi" else "Mostra risultati")}}
                     val main=snap.active?:snap.next?:snap.recent
                     if(main!=null){
-                        MatchCard(main,noSpoiler&&!revealed,onOpen={selected=main;revealed=false},hero=true)
+                        MatchCard(main,noSpoiler&&!revealed,onOpen={selected=main;revealed=false},hero=true,snapshot=snap,visibleSince=if(noSpoiler)0L else visibleSince)
                         if(main.scheduled&&main.kickoff>0)OutlinedButton(onClick={calendar(main)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,Line)){Icon(Icons.Default.DateRange,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Aggiungi al calendario",color=White)}
                     } else Section("Prima configurazione"){Text("LiveScore MCP carica il calendario senza chiave. Configura API-Football solo per migliorare la diretta.",color=Muted);Button(onClick={tab="Altro"}){Text("Configura fonti")}}
                     val canMonitor=snap.active!=null||(snap.next?.kickoff?:Long.MAX_VALUE)<=System.currentTimeMillis()+30*60000
@@ -400,7 +412,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         }
     }
 }
-@Composable private fun MatchCard(m:Match,hidden:Boolean,onOpen:()->Unit,hero:Boolean=false,interactive:Boolean=true){
+@Composable private fun MatchCard(m:Match,hidden:Boolean,onOpen:()->Unit,hero:Boolean=false,interactive:Boolean=true,snapshot:Snapshot?=null,visibleSince:Long=0L){
     val concealed=hidden&&!m.scheduled
     val badge=if(concealed)"Risultato nascosto" else if(m.live)localStatus(m) else if(m.finished)"Finale · ${matchDay(m.kickoff)}" else if(m.scheduled)matchDay(m.kickoff) else localStatus(m)
     val shape=CardShape
@@ -428,7 +440,8 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                         TeamBadge(m.home,56,m.homeLogoId);Text(m.home,fontSize=15.sp,color=White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
                     Column(Modifier.weight(.85f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text(if(concealed)"•• – ••" else if(m.scheduled)matchClock(m.kickoff) else m.score,fontSize=if(m.scheduled)30.sp else 31.sp,color=White,fontWeight=FontWeight.Black,maxLines=1)
+                        val pulse=liveScorePulse(snapshot,m,visibleSince,concealed)
+                        Text(if(concealed)"•• – ••" else if(m.scheduled)matchClock(m.kickoff) else m.score,fontSize=if(m.scheduled)30.sp else 31.sp,color=White,fontWeight=FontWeight.Black,maxLines=1,modifier=Modifier.background(Red.copy(alpha=.22f*pulse),RoundedCornerShape(8.dp)))
                         Text(if(m.scheduled)"Calcio d'inizio" else if(concealed)"No spoiler" else if(m.live)"LIVE" else "Risultato",color=if(m.live&&!concealed)Red else Muted,fontSize=10.sp,textAlign=TextAlign.Center)
                     }
                     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -457,8 +470,8 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
 @Composable private fun Toggle(label:String,checked:Boolean,onChange:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,onChange)}
 }
-@Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:(Boolean)->Unit){
-    MatchCard(m,hidden,{},hero=true,interactive=false)
+@Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,snapshot:Snapshot,visibleSince:Long,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:(Boolean)->Unit){
+    MatchCard(m,hidden,{},hero=true,interactive=false,snapshot=snapshot,visibleSince=visibleSince)
     if(m.scheduled)OutlinedButton(onClick=onCalendar,modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}
     if(hidden){
         Section("No spoiler"){Text("Cronaca, statistiche e formazioni sono nascoste per evitare anticipazioni.",color=Muted)
