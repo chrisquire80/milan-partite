@@ -150,6 +150,23 @@ class WidgetRefreshWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
         }
     }
 }
+/** Repaint elapsed-time labels even without connectivity. Android may defer
+ * WorkManager jobs in Doze, so this is a best-effort deadline, not an alarm. */
+class WidgetClockWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
+    override suspend fun doWork():Result{
+        MatchWidget.refresh(applicationContext,requestCrests=false)
+        return Result.success()
+    }
+    companion object{
+        fun at(c:Context,whenMs:Long){
+            val delay=whenMs-System.currentTimeMillis()
+            if(delay<=0L)return
+            val req=OneTimeWorkRequestBuilder<WidgetClockWorker>()
+                .setInitialDelay(delay,TimeUnit.MILLISECONDS).build()
+            WorkManager.getInstance(c).enqueueUniqueWork("milan-widget-clock-$whenMs",ExistingWorkPolicy.KEEP,req)
+        }
+    }
+}
 /** Crest loading is independent of football API quota and never runs on a widget broadcast thread. */
 class WidgetCrestWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
     override suspend fun doWork():Result{
@@ -200,7 +217,12 @@ class MatchWidget:AppWidgetProvider(){
             val now=System.currentTimeMillis()
             val delta=if(m?.scheduled==true&&m.kickoff>0)m.kickoff-now else 0L
             val hidden=store.noSpoiler&&m!=null&&!m.scheduled
-            if(delta>0&&m!=null)WidgetRefreshWorker.atKickoff(c,m.kickoff)
+            val staleLive=widgetLiveIsStale(snap,m,now)
+            if(delta>0&&m!=null){
+                WidgetRefreshWorker.atKickoff(c,m.kickoff)
+                WidgetClockWorker.at(c,m.kickoff)
+            }
+            if(!hidden&&!staleLive)widgetLiveStaleAt(snap,m)?.let{WidgetClockWorker.at(c,it)}
             val hid=crestId(m?.home.orEmpty(),m?.homeLogoId?:0)
             val aid=crestId(m?.away.orEmpty(),m?.awayLogoId?:0)
             if(requestCrests&&listOf(hid,aid).any{it>0&&TeamCrests.cached(it)==null})WidgetCrestWorker.request(c)
@@ -211,6 +233,7 @@ class MatchWidget:AppWidgetProvider(){
                 val count=delta>0&&delta<86400000L
                 val status=when{
                     hidden->"NO SPOILER"
+                    staleLive->widgetLastUpdateLabel(snap.updated,now)
                     m?.live==true->if(m.status=="HT")"INTERVALLO" else m.minute?.let{"● LIVE · $it'"}?:"● LIVE"
                     m?.finished==true->"FINALE"
                     m?.scheduled==true&&delta<=0->"IN ATTESA"
@@ -218,7 +241,7 @@ class MatchWidget:AppWidgetProvider(){
                     m?.scheduled==true->"AL CALCIO D'INIZIO"
                     else->"MILAN PARTITE"
                 }
-                val accent=android.graphics.Color.parseColor(if(m?.live==true&&!hidden)"#FF526A" else if(m?.scheduled==true)"#FFB567" else "#DDD7DE")
+                val accent=android.graphics.Color.parseColor(if(m?.live==true&&!hidden&&!staleLive)"#FF526A" else if(m?.scheduled==true||(!hidden&&staleLive))"#FFB567" else "#DDD7DE")
                 views.setTextViewText(R.id.widget_status,status)
                 views.setTextColor(R.id.widget_status,accent)
                 views.setTextColor(R.id.widget_score,if(m?.scheduled==true)accent else android.graphics.Color.WHITE)
@@ -237,7 +260,7 @@ class MatchWidget:AppWidgetProvider(){
                 views.setTextViewText(R.id.widget_score,score)
                 badge(views,m?.home.orEmpty(),hid,R.id.widget_home_logo,R.id.widget_home_fallback,R.id.widget_home_name)
                 badge(views,m?.away.orEmpty(),aid,R.id.widget_away_logo,R.id.widget_away_fallback,R.id.widget_away_name)
-                views.setTextViewText(R.id.widget_detail,when{m==null->"Nessuna partita disponibile";m.live&&!hidden->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
+                views.setTextViewText(R.id.widget_detail,when{m==null->"Nessuna partita disponibile";staleLive&&!hidden->if(snap.updated<=0L||snap.updated>now)"Ultimo dato noto" else "Ultimo dato noto · ${widgetLastUpdateLabel(snap.updated,now).removePrefix("ULT. ")}";m.live&&!hidden->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
                 views.setOnClickPendingIntent(R.id.widget_root,openMatch(c,m))
                 views.setOnClickPendingIntent(R.id.widget_refresh,refresh)
                 manager.updateAppWidget(id,views)

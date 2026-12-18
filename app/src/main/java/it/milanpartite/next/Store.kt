@@ -17,26 +17,55 @@ import kotlinx.coroutines.withContext
 
 class Store(context:Context){
     private val p=context.applicationContext.getSharedPreferences("milan2",Context.MODE_PRIVATE)
+    companion object { private val outboxLock=Any(); private const val OUTBOX="telegram_outbox_v1" }
+    private fun setAlertPreference(name:String,v:Boolean,clear:Boolean)=synchronized(outboxLock){
+        val e=p.edit().putBoolean(name,v); if(clear)e.remove(OUTBOX); e.apply()
+    }
     var noSpoiler:Boolean get()=p.getBoolean("noSpoiler",false)
-        set(v){p.edit().putBoolean("noSpoiler",v).apply()}
+        set(v){setAlertPreference("noSpoiler",v,v)}
     var reminder:Int get()=p.getInt("reminder",30)
         set(v){p.edit().putInt("reminder",v).apply()}
     var reminderEnabled:Boolean get()=p.getBoolean("reminderEnabled",true)
         set(v){p.edit().putBoolean("reminderEnabled",v).apply()}
     var telegramEnabled:Boolean get()=p.getBoolean("telegramEnabled",false)
-        set(v){p.edit().putBoolean("telegramEnabled",v).apply()}
+        set(v){setAlertPreference("telegramEnabled",v,!v)}
     var goalEnabled:Boolean get()=p.getBoolean("goalEnabled",true)
-        set(v){p.edit().putBoolean("goalEnabled",v).apply()}
+        set(v){setAlertPreference("goalEnabled",v,!v)}
     var feed:String get()=p.getString("feed","").orEmpty()
         set(v){p.edit().putString("feed",v).apply()}
     var chatId:String get()=p.getString("chatId","").orEmpty()
-        set(v){p.edit().putString("chatId",v).apply()}
+        set(v){synchronized(outboxLock){val e=p.edit().putString("chatId",v);if(v.trim()!=chatId.trim())e.remove(OUTBOX);e.apply()}}
     var cooldown:Long get()=p.getLong("cooldown",0)
         set(v){p.edit().putLong("cooldown",v).apply()}
     var remaining:Int? get()=p.getInt("remaining",-1).takeIf{it>=0}
         set(v){p.edit().putInt("remaining",v?:-1).apply()}
     var snapshot:Snapshot get()=runCatching{Snapshot.read(JSONObject(p.getString("snapshot","{}")!!))}.getOrDefault(Snapshot())
         set(v){p.edit().putString("snapshot",v.json().toString()).commit()}
+    private fun telegramAllowed() = !noSpoiler && goalEnabled && telegramEnabled
+    private fun outbox()=TelegramQueue.decode(p.getString(OUTBOX,"[]").orEmpty())
+    /** A single synchronous preference transaction persists the new score and its alerts. */
+    fun commitScoreAndAlerts(fresh:Snapshot, texts:List<String>,now:Long):Boolean=synchronized(outboxLock){
+        val q=if(telegramAllowed()) TelegramQueue.append(outbox(),texts,now) else emptyList()
+        check(p.edit().putString("snapshot",fresh.json().toString()).putString(OUTBOX,TelegramQueue.encode(q)).commit()){"Salvataggio locale non riuscito"}
+        q.isNotEmpty()
+    }
+    fun hasTelegramPending():Boolean=synchronized(outboxLock){
+        val q=if(telegramAllowed())TelegramQueue.prune(outbox(),System.currentTimeMillis()) else emptyList()
+        if(q!=outbox())p.edit().putString(OUTBOX,TelegramQueue.encode(q)).commit()
+        q.isNotEmpty()
+    }
+    fun telegramDelivery():TelegramDelivery?=synchronized(outboxLock){
+        if(!hasTelegramPending())return@synchronized null
+        TelegramDelivery(outbox().first(),secret("telegram").trim(),chatId.trim())
+    }
+    fun telegramStillCurrent(delivery:TelegramDelivery):Boolean=synchronized(outboxLock){
+        telegramAllowed()&&outbox().firstOrNull()?.id==delivery.alert.id&&chatId.trim()==delivery.chat&&secret("telegram").trim()==delivery.token
+    }
+    fun resolveTelegram(id:String,success:Boolean,permanent:Boolean=false):Boolean=synchronized(outboxLock){
+        val q=outbox()
+        if(q.firstOrNull()?.id!=id)return@synchronized true
+        p.edit().putString(OUTBOX,TelegramQueue.encode(TelegramQueue.resolve(q,id,success||permanent,System.currentTimeMillis()))).commit()
+    }
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         val existing=ks.getKey("milan2.credentials",null) as? SecretKey
@@ -52,11 +81,12 @@ class Store(context:Context){
         c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,Base64.decode(parts[0],Base64.NO_WRAP)))
         c.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)).toString(Charsets.UTF_8)
     }.getOrDefault("")
-    fun setSecret(name:String,v:String){
-        if(v.isBlank()){p.edit().remove("secure_$name").apply();return}
+    fun setSecret(name:String,v:String)=synchronized(outboxLock){
+        val changed=name=="telegram"&&secret(name).trim()!=v.trim()
+        if(v.isBlank()){val e=p.edit().remove("secure_$name");if(changed)e.remove(OUTBOX);e.apply();return@synchronized}
         val c=Cipher.getInstance("AES/GCM/NoPadding").apply{init(Cipher.ENCRYPT_MODE,key())}
         val encrypted=Base64.encodeToString(c.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(c.doFinal(v.toByteArray()),Base64.NO_WRAP)
-        p.edit().putString("secure_$name",encrypted).apply()
+        val e=p.edit().putString("secure_$name",encrypted);if(changed)e.remove(OUTBOX);e.apply()
     }
     fun backup()=JSONObject().put("schema",1).put("noSpoiler",noSpoiler).put("reminder",reminder).put("reminderEnabled",reminderEnabled).put("goalEnabled",goalEnabled)
     fun restore(o:JSONObject){
@@ -81,9 +111,10 @@ object Repository {
     suspend fun refresh(context:Context,fast:Boolean=false,force:Boolean=false):Snapshot=withContext(Dispatchers.IO){
         lock.withLock{
             val store=Store(context);val old=store.snapshot;val now=System.currentTimeMillis()
+            if(store.hasTelegramPending())runCatching{TelegramOutbox.schedule(context,false)}
             val minAge=if(fast) refreshSeconds(store.remaining,old.active?.status?:"WAITING")*1000 else 60000L
             if(old.updated>0 && now-old.updated<(if(force)60000L else minAge))return@withLock old
-            if(now-lastAttempt<15000L)return@withLock old.copy(note="Aggiornamento recente · attendi",stale=old.updated==0L)
+            if(now-lastAttempt<15000L)return@withLock old.copy(note="Aggiornamento recente · attendi",stale=old.stale||old.updated==0L)
             lastAttempt=now
             val tracked=old.active?:old.next?.takeIf{it.kickoff<=now+15*60_000}
             val polling=tracked!=null
@@ -113,17 +144,19 @@ object Repository {
                     val retained=old.matches.filter{a->rows.none{b->equivalent(a,b)} && a.kickoff>now-120L*86400000 && !(a.live&&(a.kickoff<now-6*3600000 || rows.any{it.live}))}
                     val merged=(rows+retained).sortedBy{it.kickoff}
                     val fresh=Snapshot(merged,now,provider.name,store.remaining,message)
-                    store.snapshot=fresh
                     val alerts=rows.filter{it.kickoff in (now-6*3600000)..(now+15*60000)}.flatMap{after->
                         val before=old.matches.firstOrNull{equivalent(it,after)}
                         changes(before,after).map{after to it}
                     }
+                    val pending=store.commitScoreAndAlerts(fresh,alerts.map{(m,c)->Notifications.text(m,c)},now)
+                    if(pending)runCatching{TelegramOutbox.schedule(context,alerts.isNotEmpty())}
+                    // The score and alert queue are already committed. A failed
+                    // local notification/widget must not replay this provider result.
                     if(!store.noSpoiler&&store.goalEnabled) for((m,c) in alerts){
-                        Notifications.event(context,m,c)
-                        if(store.telegramEnabled) runCatching{Telegram.send(store,Notifications.text(m,c))}
+                        runCatching{Notifications.event(context,m,c)}
                     }
-                    Reminder.schedule(context,fresh.next)
-                    MatchWidget.refresh(context)
+                    runCatching{Reminder.schedule(context,fresh.next)}
+                    runCatching{MatchWidget.refresh(context)}
                     return@withLock fresh
                 }catch(e:Exception){
                     if(e is kotlinx.coroutines.CancellationException)throw e
@@ -133,7 +166,10 @@ object Repository {
                     }
                 }
             }
-            old.copy(note=if(list.isEmpty())"Configura una fonte dati in Impostazioni" else message,stale=true)
+            val stale=old.copy(note=if(list.isEmpty())"Configura una fonte dati in Impostazioni" else message,stale=true)
+            store.snapshot=stale
+            runCatching{MatchWidget.refresh(context)}
+            stale
         }
     }
     private fun nextUtcDay()=java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -160,7 +196,9 @@ object Repository {
 }
 object Telegram{
     fun send(store:Store,text:String){
-        val token=store.secret("telegram").trim(); val chat=store.chatId.trim()
+        send(store.secret("telegram").trim(),store.chatId.trim(),text)
+    }
+    fun send(token:String,chat:String,text:String){
         require(token.matches(Regex("[0-9]+:[A-Za-z0-9_-]+"))&&chat.matches(Regex("-?[0-9]+"))){"Configura bot e chat numerica"}
         val result=Http.json("https://api.telegram.org/bot$token/sendMessage",body=JSONObject().put("chat_id",chat).put("text",text))
         require(result.json.optBoolean("ok")){"Invio Telegram non riuscito"}

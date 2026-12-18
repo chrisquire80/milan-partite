@@ -56,9 +56,9 @@ data class Snapshot(val matches:List<Match> = emptyList(),val updated:Long=0,val
     val active get()=matches.firstOrNull{it.live}
     val next get()=matches.filter{it.scheduled && it.kickoff>=System.currentTimeMillis()-3600000}.minByOrNull{it.kickoff}
     val recent get()=matches.filter{it.finished}.maxByOrNull{it.kickoff}
-    fun json()=JSONObject().put("matches",JSONArray(matches.map{it.json()})).put("updated",updated).put("source",source).put("remaining",remaining?:JSONObject.NULL)
+    fun json()=JSONObject().put("matches",JSONArray(matches.map{it.json()})).put("updated",updated).put("source",source).put("remaining",remaining?:JSONObject.NULL).put("note",note).put("stale",stale)
     companion object {
-        fun read(o:JSONObject)=Snapshot(o.getJSONArray("matches").objects().map{Match.fromJson(it)},o.optLong("updated"),o.optString("source"),o.intOrNull("remaining"))
+        fun read(o:JSONObject)=Snapshot(o.getJSONArray("matches").objects().map{Match.fromJson(it)},o.optLong("updated"),o.optString("source"),o.intOrNull("remaining"),o.optString("note"),o.optBoolean("stale",false))
     }
 }
 enum class Change{GOAL,CORRECTION,FINAL}
@@ -89,4 +89,22 @@ fun widgetCountdown(delta:Long):String {
     val hours=(total%1440)/60
     val minutes=total%60
     return if(days>0) "${days}g ${hours}h ${minutes}m" else "${hours}h ${minutes}m"
+}
+
+/** A live result is only current while the cache is younger than two expected
+ * refresh intervals, with a five-minute floor for normal network delays.
+ * Scheduled fixtures and final scores are not marked stale by cache age. */
+fun widgetLiveStaleAt(snapshot:Snapshot,match:Match?):Long? {
+    if(match?.live!=true||snapshot.stale||snapshot.updated<=0L)return null
+    return snapshot.updated+(maxOf(300L,2*refreshSeconds(snapshot.remaining,match.status))*1000L)
+}
+fun widgetLiveIsStale(snapshot:Snapshot,match:Match?,now:Long):Boolean =
+    match?.live==true&&(snapshot.stale||snapshot.updated<=0L||snapshot.updated>now||
+        (widgetLiveStaleAt(snapshot,match)?.let{now>=it}==true))
+/** Absolute time, unlike a relative age, stays truthful while the widget is not repainted. */
+fun widgetLastUpdateLabel(updated:Long,now:Long):String {
+    if(updated<=0L||updated>now)return "ULTIMO DATO"
+    val zone=java.time.ZoneId.of("Europe/Rome")
+    val time=Instant.ofEpochMilli(updated).atZone(zone)
+    return "ULT. "+time.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
 }
