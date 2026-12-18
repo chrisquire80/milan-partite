@@ -424,7 +424,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                 if(m.venue.isNotBlank()||m.tv.isNotBlank())Text(listOf(m.venue,m.tv.takeIf{it.isNotBlank()}?.let{"TV · $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)
                 if(interactive){
                     HorizontalDivider(color=Color.White.copy(alpha=.10f))
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Dettaglio partita",Modifier.weight(1f),color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp);Icon(Icons.Default.KeyboardArrowRight,null,tint=Red)}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Centro partita",Modifier.weight(1f),color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp);Icon(Icons.Default.KeyboardArrowRight,null,tint=Red)}
                 }
             }else{
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
@@ -463,7 +463,8 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         while(isActive){
             loading=true;error=""
             try{
-                if(force||m.live)onRefreshMatch(force)
+                val nearKickoff=m.scheduled&&m.kickoff>0&&m.kickoff-System.currentTimeMillis() in -90*60_000L..15*60_000L
+                if(force||m.live||nearKickoff)onRefreshMatch(force)
                 detail=Repository.detail(c,m,force=force)
             }catch(e:Exception){if(e is CancellationException)throw e;error="Dettagli non aggiornati"}
             finally{loading=false}
