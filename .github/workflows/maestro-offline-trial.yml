@@ -33,9 +33,16 @@ jobs:
           sudo chmod a+rw /dev/kvm
           BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$BIN/sdkmanager" "emulator" "platform-tools" "system-images;android-34;default;x86_64"
-          echo no | "$BIN/avdmanager" create avd --force --name milan-trial --package 'system-images;android-34;default;x86_64'
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          command -v adb
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$BIN/avdmanager" create avd --force --name milan-trial --path "$ANDROID_AVD_HOME/milan-trial.avd" --package 'system-images;android-34;default;x86_64' <<< no
+          test -f "$ANDROID_AVD_HOME/milan-trial.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx milan-trial
           nohup "$ANDROID_HOME/emulator/emulator" -avd milan-trial -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 160 adb wait-for-device
+          timeout 160 "$ANDROID_HOME/platform-tools/adb" wait-for-device
           timeout 180 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 2; done'
           adb shell input keyevent 82
           adb root
@@ -60,7 +67,7 @@ jobs:
           adb shell iptables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j REJECT
           adb shell ip6tables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j REJECT
           echo "APK blocked for IPv4 and IPv6 inside emulator; host network unmodified."
-          python3 - <<'PY' | adb shell -T "run-as it.milanpartite.next.test sh -c 'mkdir -p shared_prefs && cat > shared_prefs/milan2.xml'"
+          python3 - <<'PY' > "$RUNNER_TEMP/milan2.xml"
           import json, time, xml.etree.ElementTree as ET
           now=int(time.time()*1000)
           root=ET.Element("map")
@@ -72,6 +79,9 @@ jobs:
             "updated":now,"source":"Maestro fixture","remaining":None,"note":"","stale":False})
           print(ET.tostring(root, encoding="unicode"))
           PY
+          adb push "$RUNNER_TEMP/milan2.xml" /data/local/tmp/milan2-trial.xml
+          DATA="/data/user/0/$PKG"
+          adb shell "test -d '$DATA' && mkdir -p '$DATA/shared_prefs' && cp /data/local/tmp/milan2-trial.xml '$DATA/shared_prefs/milan2.xml' && chown '$UID_NUM:$UID_NUM' '$DATA/shared_prefs' '$DATA/shared_prefs/milan2.xml' && chmod 700 '$DATA/shared_prefs' && chmod 600 '$DATA/shared_prefs/milan2.xml' && restorecon -R '$DATA/shared_prefs'"
       - name: Run Maestro persistence and score-redaction trial
         shell: bash
         run: |
@@ -104,7 +114,7 @@ jobs:
           "$MAESTRO" test no-spoiler.yaml --format junit --output maestro-no-spoiler.xml
           cat maestro-no-spoiler.xml
           adb shell am force-stop it.milanpartite.next.test
-          adb shell run-as it.milanpartite.next.test cat shared_prefs/milan2.xml | grep -q '<boolean name="noSpoiler" value="true"'
+          adb shell cat /data/user/0/it.milanpartite.next.test/shared_prefs/milan2.xml | grep -q '<boolean name="noSpoiler" value="true"'
           echo 'MAESTRO PASS: toggle, persisted after force-stop/relaunch, synthetic score absent.'
       - name: Report emulator diagnostics on failure
         if: failure()
