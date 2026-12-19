@@ -14,6 +14,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -52,9 +61,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val Red=Color(0xFFEE3346)
-private val Bg=Color(0xFF0D0E11)
-private val Panel=Color(0xFF181A20)
+private val Red=MilanBrandRed
+private val RedText=MilanReadableRed
+private val Bg=MilanDarkBackground
+private val Panel=MilanPanel
 private val Line=Color(0xFF292C34)
 private val Muted=Color(0xFF9CA3B1)
 private val Green=Color(0xFF6DDEA3)
@@ -76,7 +86,7 @@ class MainActivity:ComponentActivity(){
         launchTarget=intent.getStringExtra("milan_target")
         Notifications.channels(this);SyncWorker.schedule(this);UpdateWorker.schedule(this);MatchDayWorker.schedule(this)
         setContent{
-            MaterialTheme(colorScheme=darkColorScheme(primary=Red,onPrimary=Color.White,background=Bg,surface=Panel,onSurface=White,onSurfaceVariant=Muted,secondary=Color(0xFFF2A5AE),outline=Line,surfaceVariant=Panel,primaryContainer=Color(0xFF41202A),onPrimaryContainer=White)){
+            MaterialTheme(colorScheme=darkColorScheme(primary=RedText,onPrimary=Bg,background=Bg,surface=Panel,onSurface=White,onSurfaceVariant=Muted,secondary=Color(0xFFF2A5AE),outline=Line,surfaceVariant=Panel,primaryContainer=Color(0xFF41202A),onPrimaryContainer=White)){
                 MilanApp(this)
             }
         }
@@ -160,12 +170,12 @@ private fun MilanApp(activity:MainActivity){
                 else Image(painterResource(R.drawable.ic_diavolo_app),contentDescription=null,modifier=Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)){
-                    Text(if(selected==null)"Milan Partite" else "Centro partita",fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
+                    Text(if(selected==null)"Milan Partite" else "Centro partita",modifier=Modifier.semantics{heading()},fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
                     if(selected==null)Text("v${BuildConfig.VERSION_NAME}",color=Muted,fontSize=10.sp)
                 }
-                if(selected==null)IconButton(onClick={refresh(true)},enabled=!busy){
+                if(selected==null)IconButton(onClick={refresh(true)},enabled=!busy,modifier=Modifier.semantics{contentDescription=if(busy)"Aggiornamento dati in corso" else "Aggiorna dati"}){
                     if(busy)CircularProgressIndicator(Modifier.size(22.dp),color=Red,strokeWidth=2.dp)
-                    else Icon(Icons.Default.Refresh,"Aggiorna dati",tint=Red)
+                    else Icon(Icons.Default.Refresh,null,tint=RedText)
                 }
             }
             HorizontalDivider(color=Line)
@@ -176,7 +186,7 @@ private fun MilanApp(activity:MainActivity){
                 HorizontalDivider(color=Line)
                 NavigationBar(containerColor=Panel,tonalElevation=0.dp,modifier=Modifier.heightIn(min=66.dp)){
                     listOf("Home" to Icons.Default.Home,"Partite" to Icons.Default.DateRange,"Classifica" to Icons.Default.List,"Avvisi" to Icons.Default.Notifications,"Altro" to Icons.Default.Settings).forEach{(label,icon)->
-                        NavigationBarItem(selected=tab==label,onClick={tab=label;revealed=false},icon={Icon(icon,null,modifier=Modifier.size(23.dp))},label={Text(label,fontSize=10.sp,fontWeight=if(tab==label)FontWeight.Bold else FontWeight.Medium)},colors=NavigationBarItemDefaults.colors(selectedIconColor=Red,selectedTextColor=White,unselectedIconColor=Muted,unselectedTextColor=Muted,indicatorColor=Red.copy(alpha=.14f)))
+                        NavigationBarItem(selected=tab==label,onClick={tab=label;revealed=false},icon={Icon(icon,null,modifier=Modifier.size(23.dp))},label={Text(label,fontSize=10.sp,fontWeight=if(tab==label)FontWeight.Bold else FontWeight.Medium)},colors=NavigationBarItemDefaults.colors(selectedIconColor=RedText,selectedTextColor=White,unselectedIconColor=Muted,unselectedTextColor=Muted,indicatorColor=Red.copy(alpha=.14f)))
                     }
                 }
             }
@@ -197,9 +207,9 @@ private fun MilanApp(activity:MainActivity){
                         Column(Modifier.weight(1f)){
                             Text(when{snap.active!=null->"In diretta";snap.next!=null->"Prossima partita";snap.recent!=null->"Ultima partita";else->"Match center"},fontSize=21.sp,fontWeight=FontWeight.Black,color=White)
                         }
-                        Surface(onClick={spoiler(!noSpoiler)},shape=RoundedCornerShape(12.dp),color=if(noSpoiler)Red.copy(alpha=.15f) else Panel,border=BorderStroke(1.dp,if(noSpoiler)Red else Line)){
+                        Surface(modifier=Modifier.heightIn(min=48.dp).clip(RoundedCornerShape(12.dp)).toggleable(value=noSpoiler,role=Role.Switch,onValueChange={spoiler(it)}),shape=RoundedCornerShape(12.dp),color=if(noSpoiler)Red.copy(alpha=.15f) else Panel,border=BorderStroke(1.dp,if(noSpoiler)Red else Line)){
                             Row(Modifier.padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                Icon(Icons.Default.Lock,null,tint=if(noSpoiler)Red else Muted,modifier=Modifier.size(16.dp))
+                                Icon(Icons.Default.Lock,null,tint=if(noSpoiler)RedText else Muted,modifier=Modifier.size(16.dp))
                                 Text(if(noSpoiler)"No spoiler ON" else "No spoiler",color=if(noSpoiler)White else Muted,fontSize=11.sp,fontWeight=FontWeight.SemiBold)
                             }
                         }
@@ -230,9 +240,9 @@ private fun MilanApp(activity:MainActivity){
                     var competition by remember{mutableStateOf("")}
                     val competitions=snap.matches.map{it.competition}.filter{it.isNotBlank()}.distinct().sorted()
                     if(competition.isNotEmpty()&&competition !in competitions)LaunchedEffect(competition,competitions){competition=""}
-                    Row(Modifier.fillMaxWidth().background(Panel,RoundedCornerShape(14.dp)).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    Row(Modifier.fillMaxWidth().selectableGroup().background(Panel,RoundedCornerShape(14.dp)).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                         listOf("Tutte","Prossime","Giocate").forEach{f->
-                            Surface(onClick={filter=f},modifier=Modifier.weight(1f),shape=RoundedCornerShape(10.dp),color=if(filter==f)Red.copy(alpha=.16f) else Color.Transparent){
+                            Surface(modifier=Modifier.weight(1f).heightIn(min=48.dp).clip(RoundedCornerShape(10.dp)).selectable(selected=filter==f,role=Role.Tab,onClick={filter=f}),shape=RoundedCornerShape(10.dp),color=if(filter==f)Red.copy(alpha=.16f) else Color.Transparent){
                                 Text(f,Modifier.padding(vertical=11.dp),textAlign=TextAlign.Center,color=if(filter==f)White else Muted,fontWeight=if(filter==f)FontWeight.Bold else FontWeight.Medium,fontSize=13.sp)
                             }
                         }
@@ -307,7 +317,7 @@ private fun MilanApp(activity:MainActivity){
                         var enabled by remember{mutableStateOf(store.reminderEnabled)}
                         var mins by remember{mutableIntStateOf(store.reminder)}
                         Toggle("Ricorda il calcio d'inizio",enabled){enabled=it;store.reminderEnabled=it;Reminder.schedule(activity,snap.next)}
-                        Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf(15,30,60,120).forEach{v->FilterChip(selected=mins==v,onClick={mins=v;store.reminder=v;Reminder.schedule(activity,snap.next)},label={Text(if(v<60)"${v}m" else "${v/60}h")})}}
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){listOf(15,30,60,120).forEach{v->FilterChip(selected=mins==v,onClick={mins=v;store.reminder=v;Reminder.schedule(activity,snap.next)},label={Text(if(v<60)"${v}m" else "${v/60}h")})}}
                         if(Build.VERSION.SDK_INT>=31&&!activity.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms())OutlinedButton(onClick={runCatching{activity.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:${activity.packageName}")))}.onFailure{message="Impostazione non disponibile"}}){Text("Abilita promemoria precisi")}
                     }
                     TelegramSettings(store){message=it}
@@ -319,11 +329,11 @@ private fun MilanApp(activity:MainActivity){
 }
 
 @Composable private fun Heading(title:String,modifier:Modifier=Modifier){
-    Text(title,modifier=modifier,fontSize=20.sp,fontWeight=FontWeight.Bold,color=White)
+    Text(title,modifier=modifier.semantics{heading()},fontSize=20.sp,fontWeight=FontWeight.Bold,color=White)
 }
 @Composable private fun Section(title:String,content:@Composable ColumnScope.()->Unit){
     Card(colors=CardDefaults.cardColors(containerColor=Panel),shape=CardShape,border=BorderStroke(1.dp,Line),modifier=Modifier.fillMaxWidth()){
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text(title,fontSize=17.sp,fontWeight=FontWeight.Bold);content()}
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text(title,modifier=Modifier.semantics{heading()},fontSize=17.sp,fontWeight=FontWeight.Bold);content()}
     }
 }
 @Composable private fun TeamBadge(team:String,size:Int=42,providerId:Int=0){
@@ -344,10 +354,10 @@ private fun MilanApp(activity:MainActivity){
     }
     val words=team.split(" ").filter{it.length>2&&!it.all{c->c.isDigit()}}
     val letters=if(words.isEmpty())team.take(2).uppercase() else if(words.size==1)words.first().take(3).uppercase() else words.take(2).joinToString(""){it.take(1)}.uppercase()
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape((size/4).dp)).background(if(milan)Color(0xFF202027) else hue.copy(alpha=.12f)).border(1.dp,if(milan)Red.copy(alpha=.7f) else hue.copy(alpha=.25f),RoundedCornerShape((size/4).dp)),contentAlignment=Alignment.Center){
-        if(crest!=null)Image(crest!!.asImageBitmap(),contentDescription="Stemma $team",modifier=Modifier.fillMaxSize(.79f),contentScale=ContentScale.Fit)
+    Box(Modifier.size(size.dp).clearAndSetSemantics{}.clip(RoundedCornerShape((size/4).dp)).background(if(milan)Color(0xFF202027) else hue.copy(alpha=.12f)).border(1.dp,if(milan)Red.copy(alpha=.7f) else hue.copy(alpha=.25f),RoundedCornerShape((size/4).dp)),contentAlignment=Alignment.Center){
+        if(crest!=null)Image(crest!!.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize(.79f),contentScale=ContentScale.Fit)
         else if(milan)Image(painterResource(R.drawable.ic_diavolo_app),null,modifier=Modifier.fillMaxSize(.88f))
-        else Text(letters,fontWeight=FontWeight.Black,color=hue,fontSize=(size*.34).sp)
+        else Text(letters,fontWeight=FontWeight.Black,color=White,fontSize=(size*.34).sp)
     }
 }
 private fun resultForMilan(m:Match):String?{
@@ -370,7 +380,7 @@ private fun resultColor(result:String)=when(result){"V"->Green;"P"->Red;else->Go
                 form.forEach{result->
                     val color=resultColor(result)
                     Box(Modifier.size(29.dp).background(color.copy(alpha=.16f),RoundedCornerShape(8.dp)).border(1.dp,color.copy(alpha=.4f),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
-                        Text(result,color=color,fontWeight=FontWeight.Black,fontSize=13.sp)
+                        Text(result,color=if(color==Red)RedText else color,fontWeight=FontWeight.Black,fontSize=13.sp,modifier=Modifier.clearAndSetSemantics{contentDescription=resultName(result)})
                     }
                 }
             }
@@ -394,7 +404,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
 @Composable private fun StatusPill(label:String,color:Color=Muted){
     Row(Modifier.background(color.copy(alpha=.12f),RoundedCornerShape(6.dp)).padding(horizontal=8.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
         if(color==Green||color==Red){Box(Modifier.size(6.dp).background(color,CircleShape));Spacer(Modifier.width(5.dp))}
-        Text(label,color=color,fontSize=11.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+        Text(label,color=if(color==Red)RedText else color,fontSize=11.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.clearAndSetSemantics{contentDescription=resultName(label)})
     }
 }
 @Composable private fun DataStatus(snap:Snapshot,remaining:Int?){
@@ -416,7 +426,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
     val concealed=hidden&&!m.scheduled
     val badge=if(concealed)"Risultato nascosto" else if(m.live)localStatus(m) else if(m.finished)"Finale · ${matchDay(m.kickoff)}" else if(m.scheduled)matchDay(m.kickoff) else localStatus(m)
     val shape=CardShape
-    val cardModifier=Modifier.fillMaxWidth().clip(shape).border(1.dp,if(hero)Red.copy(alpha=.35f) else Line,shape).then(if(interactive)Modifier.clickable(onClick=onOpen)else Modifier)
+    val cardModifier=Modifier.fillMaxWidth().clip(shape).border(1.dp,if(hero)Red.copy(alpha=.35f) else Line,shape).then(if(interactive)Modifier.clickable(role=Role.Button,onClickLabel="Apri centro partita",onClick=onOpen)else Modifier)
     Box(cardModifier.background(if(hero)Color(0xFF1E141B) else Panel)){
         if(hero)Canvas(Modifier.matchParentSize()){
             val w=size.width;val h=size.height
@@ -435,24 +445,29 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                 StatusPill(badge,if(m.live&&!concealed)Red else if(hero&&m.scheduled)Gold else Muted)
             }
             if(hero){
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        TeamBadge(m.home,56,m.homeLogoId);Text(m.home,fontSize=15.sp,color=White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    }
-                    Column(Modifier.weight(.85f),horizontalAlignment=Alignment.CenterHorizontally){
-                        val pulse=liveScorePulse(snapshot,m,visibleSince,concealed)
-                        Text(if(concealed)"•• – ••" else if(m.scheduled)matchClock(m.kickoff) else m.score,fontSize=if(m.scheduled)30.sp else 31.sp,color=White,fontWeight=FontWeight.Black,maxLines=1,modifier=Modifier.background(Red.copy(alpha=.22f*pulse),RoundedCornerShape(8.dp)))
-                        Text(if(m.scheduled)"Calcio d'inizio" else if(concealed)"No spoiler" else if(m.live)"LIVE" else "Risultato",color=if(m.live&&!concealed)Red else Muted,fontSize=10.sp,textAlign=TextAlign.Center)
-                    }
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        TeamBadge(m.away,56,m.awayLogoId);Text(m.away,fontSize=15.sp,color=White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
+                BoxWithConstraints(Modifier.fillMaxWidth()){
+                    val stack=stackHeroScore(maxWidth.value,LocalDensity.current.fontScale)
+                    if(stack){
+                        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                HeroTeam(m.home,m.homeLogoId,Modifier.weight(1f))
+                                HeroTeam(m.away,m.awayLogoId,Modifier.weight(1f))
+                            }
+                            HeroScore(m,concealed,snapshot,visibleSince,Modifier.fillMaxWidth())
+                        }
+                    }else{
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            HeroTeam(m.home,m.homeLogoId,Modifier.weight(1f))
+                            HeroScore(m,concealed,snapshot,visibleSince,Modifier.weight(.85f))
+                            HeroTeam(m.away,m.awayLogoId,Modifier.weight(1f))
+                        }
                     }
                 }
                 if(m.scheduled&&m.kickoff>0)KickoffCountdown(m.kickoff)
                 if(m.venue.isNotBlank()||m.tv.isNotBlank())Text(listOf(m.venue,m.tv.takeIf{it.isNotBlank()}?.let{"TV · $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)
                 if(interactive){
                     HorizontalDivider(color=Color.White.copy(alpha=.10f))
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Centro partita",Modifier.weight(1f),color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp);Icon(Icons.Default.KeyboardArrowRight,null,tint=Red)}
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("Centro partita",Modifier.weight(1f),color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp);Icon(Icons.Default.KeyboardArrowRight,null,tint=RedText)}
                 }
             }else{
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
@@ -460,15 +475,32 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                         listOf(m.home,m.away).forEach{team->Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){TeamBadge(team,30,if(team==m.home)m.homeLogoId else m.awayLogoId);Text(team,fontSize=14.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)}}
                     }
                     if(m.scheduled){Text(matchClock(m.kickoff),color=White,fontWeight=FontWeight.Bold,fontSize=18.sp)}
-                    else Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(8.dp)){Text(if(concealed)"••" else m.homeGoals?.toString()?:"–",fontSize=19.sp,fontWeight=FontWeight.Black);Text(if(concealed)"••" else m.awayGoals?.toString()?:"–",fontSize=19.sp,fontWeight=FontWeight.Black)}
+                    else Column(Modifier.clearAndSetSemantics{contentDescription=matchScoreName(m,concealed,allowPartial=true)},horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(8.dp)){Text(if(concealed)"••" else m.homeGoals?.toString()?:"–",fontSize=19.sp,fontWeight=FontWeight.Black);Text(if(concealed)"••" else m.awayGoals?.toString()?:"–",fontSize=19.sp,fontWeight=FontWeight.Black)}
                     if(interactive)Icon(Icons.Default.KeyboardArrowRight,null,tint=Muted,modifier=Modifier.size(18.dp))
                 }
             }
         }
     }
 }
+@Composable private fun HeroTeam(team:String,logoId:Int,modifier:Modifier){
+    Column(modifier,horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+        TeamBadge(team,56,logoId)
+        Text(team,fontSize=15.sp,color=White,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)
+    }
+}
+@Composable private fun HeroScore(m:Match,concealed:Boolean,snapshot:Snapshot?,visibleSince:Long,modifier:Modifier){
+    Column(modifier,horizontalAlignment=Alignment.CenterHorizontally){
+        val pulse=liveScorePulse(snapshot,m,visibleSince,concealed)
+        val scoreSemantics=if(m.scheduled)Modifier else Modifier.clearAndSetSemantics{contentDescription=matchScoreName(m,concealed)}
+        Text(if(concealed)"•• – ••" else if(m.scheduled)matchClock(m.kickoff) else m.score,
+            fontSize=if(m.scheduled)30.sp else 31.sp,color=White,fontWeight=FontWeight.Black,textAlign=TextAlign.Center,
+            modifier=scoreSemantics.background(Red.copy(alpha=.22f*pulse),RoundedCornerShape(8.dp)))
+        Text(if(m.scheduled)"Calcio d'inizio" else if(concealed)"No spoiler" else if(m.live)"LIVE" else "Risultato",
+            color=if(m.live&&!concealed)RedText else Muted,fontSize=10.sp,textAlign=TextAlign.Center)
+    }
+}
 @Composable private fun Toggle(label:String,checked:Boolean,onChange:(Boolean)->Unit){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,onChange)}
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=checked,role=Role.Switch,onValueChange=onChange),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,onCheckedChange=null)}
 }
 @Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,snapshot:Snapshot,visibleSince:Long,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:(Boolean)->Unit){
     MatchCard(m,hidden,{},hero=true,interactive=false,snapshot=snapshot,visibleSince=visibleSince)
@@ -508,13 +540,13 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                     color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
                 Text(if(detail.attemptedAt>0)"Ultimo controllo · "+formatDate(detail.attemptedAt) else "Dati forniti dalle fonti configurate",color=Muted,fontSize=11.sp)
             }
-            IconButton(onClick={manual++},enabled=!loading){Icon(Icons.Default.Refresh,"Aggiorna centro partita",tint=Red)}
+            IconButton(onClick={manual++},enabled=!loading){Icon(Icons.Default.Refresh,"Aggiorna centro partita",tint=RedText)}
         }
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank())Text(error,color=Gold,fontSize=12.sp)
         if(!loading&&!detail.hasData)Text("Nessun dettaglio disponibile dalla fonte. Non tutti i feed offrono cronaca, statistiche o formazioni.",color=Muted,fontSize=12.sp)
     }
-    TabRow(selectedTabIndex=page,containerColor=Panel,contentColor=Red){
+    TabRow(selectedTabIndex=page,containerColor=Panel,contentColor=RedText){
         listOf("Cronaca","Statistiche","Formazioni").forEachIndexed{i,t->
             val section=listOf(DetailSection.EVENTS,DetailSection.STATS,DetailSection.LINEUPS)[i]
             val available=detail.origins.containsKey(section)
@@ -527,7 +559,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             if(detail.events.isEmpty())Text(if(m.scheduled)"La cronaca sarà disponibile quando la fonte pubblicherà gli eventi." else "Cronaca non disponibile dalla fonte.",color=Muted)
             detail.events.sortedByDescending(::eventMinuteOrder).forEach{e->
                 Row(verticalAlignment=Alignment.Top){
-                    Box(Modifier.width(47.dp).background(Red.copy(alpha=.12f),RoundedCornerShape(8.dp)).padding(vertical=7.dp),contentAlignment=Alignment.Center){Text(e.minute.takeIf{it.isNotBlank()}?.let{"$it'"}?:"—",color=Red,fontSize=12.sp,fontWeight=FontWeight.Bold)}
+                    Box(Modifier.width(47.dp).background(Red.copy(alpha=.12f),RoundedCornerShape(8.dp)).padding(vertical=7.dp),contentAlignment=Alignment.Center){Text(e.minute.takeIf{it.isNotBlank()}?.let{"$it'"}?:"—",color=RedText,fontSize=12.sp,fontWeight=FontWeight.Bold)}
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)){
                         Text(listOf(eventTypeItalian(e.type),e.player).filter{it.isNotBlank()}.joinToString(" · "),fontWeight=FontWeight.SemiBold,fontSize=14.sp)
@@ -541,7 +573,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             DetailSource(detail,DetailSection.STATS)
             if(detail.stats.isEmpty())Text(if(m.scheduled)"Statistiche disponibili solo dopo il calcio d’inizio, se fornite." else "Statistiche non disponibili dalla fonte.",color=Muted)
             else Row(Modifier.fillMaxWidth()){
-                Text(m.home,modifier=Modifier.weight(1f),fontSize=12.sp,fontWeight=FontWeight.Bold,color=Red)
+                Text(m.home,modifier=Modifier.weight(1f),fontSize=12.sp,fontWeight=FontWeight.Bold,color=RedText)
                 Text(m.away,modifier=Modifier.weight(1f),textAlign=TextAlign.End,fontSize=12.sp,fontWeight=FontWeight.Bold,color=Muted)
             }
             detail.stats.forEach{st->
@@ -600,7 +632,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
                 players.sortedBy{it.grid.substringAfter(":").toIntOrNull()?:0}.forEach{p->
                     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Box(Modifier.size(29.dp).background(Red,RoundedCornerShape(20.dp)),contentAlignment=Alignment.Center){Text(p.number?.toString()?:"–",fontSize=12.sp,fontWeight=FontWeight.Bold)}
+                        Box(Modifier.size(29.dp).background(Red,RoundedCornerShape(20.dp)),contentAlignment=Alignment.Center){Text(p.number?.toString()?:"–",color=Bg,fontSize=12.sp,fontWeight=FontWeight.Bold)}
                         Text(p.name.substringAfterLast(" "),fontSize=10.sp,maxLines=2)
                     }
                 }
@@ -615,7 +647,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
     LaunchedEffect(Unit){try{rows=Repository.standings(c)}catch(e:Exception){if(e is CancellationException)throw e;error="Classifica non disponibile"}finally{loading=false}}
     Section("Serie A"){
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(error.isNotBlank())Text(error,color=Red)
+        if(error.isNotBlank())Text(error,color=RedText)
         if(rows.isEmpty()&&!loading)Text("Serve una fonte con classifica disponibile.",color=Muted)
         if(rows.isNotEmpty()){
             val fullTable=rows.map{it.rank}.toSet()==(1..20).toSet()
@@ -632,12 +664,12 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                     val rankColor=when{fullTable&&r.rank<=4->Green;fullTable&&r.rank in 5..6->Gold;fullTable&&r.rank>=18->Red;else->Muted}
                     Row(Modifier.width(26.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
                         if(rankColor!=Muted)Box(Modifier.width(3.dp).height(19.dp).background(rankColor,RoundedCornerShape(2.dp)))
-                        Text("${r.rank}",fontSize=12.sp,color=if(isMilan)Red else rankColor,fontWeight=FontWeight.Bold)
+                        Text("${r.rank}",fontSize=12.sp,color=if(isMilan||rankColor==Red)RedText else rankColor,fontWeight=FontWeight.Bold)
                     }
                     Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){TeamBadge(r.team,24,r.logoId);Text(r.team,fontSize=12.sp,fontWeight=if(isMilan)FontWeight.Bold else FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))}
                     Text("${r.played}",Modifier.width(28.dp),fontSize=12.sp,textAlign=TextAlign.Center,color=Muted)
                     Text("${r.difference}",Modifier.width(32.dp),fontSize=12.sp,textAlign=TextAlign.Center,color=Muted)
-                    Text("${r.points}",Modifier.width(30.dp),fontSize=14.sp,textAlign=TextAlign.End,fontWeight=FontWeight.Black,color=if(isMilan)Red else White)
+                    Text("${r.points}",Modifier.width(30.dp),fontSize=14.sp,textAlign=TextAlign.End,fontWeight=FontWeight.Black,color=if(isMilan)RedText else White)
                 }
                 if(!isMilan)HorizontalDivider(color=Line)
             }
@@ -776,11 +808,11 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                 milanChangelog.forEachIndexed{index,release->
                     if(index>0)HorizontalDivider(color=Line)
                     Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
-                        Text(release.version,color=Red,fontWeight=FontWeight.Bold,fontSize=16.sp)
+                        Text(release.version,color=RedText,fontWeight=FontWeight.Bold,fontSize=16.sp)
                         Text(release.date,color=Muted,fontSize=12.sp)
                         release.items.forEach{item->
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                                Text("•",color=Red,fontWeight=FontWeight.Bold)
+                                Text("•",color=RedText,fontWeight=FontWeight.Bold)
                                 Text(item,color=White,fontSize=13.sp,modifier=Modifier.weight(1f))
                             }
                         }

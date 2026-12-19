@@ -13,6 +13,10 @@ internal fun updateDisplay(availableVersion:String?,lastSuccessfulCheck:Long,err
 
 internal data class ChangelogEntry(val version:String,val date:String,val items:List<String>)
 internal val milanChangelog=listOf(
+    ChangelogEntry("2.0.18","19/12/2026",listOf(
+        "Contrasto migliorato per testi, pulsanti e stati rossi.",
+        "Interruttori e risultati più chiari per i lettori di schermo; punteggio adattato agli schermi piccoli e ai caratteri grandi."
+    )),
     ChangelogEntry("2.0.15","18/12/2026",listOf(
         "Modalità Match Day e avvisi intelligenti con protezione No spoiler.",
         "Centro partita rinnovato con cronaca, statistiche e formazioni quando disponibili."
