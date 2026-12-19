@@ -1,0 +1,113 @@
+name: Maestro offline No Spoiler trial
+on:
+  push:
+    branches: ['verify/maestro-no-spoiler-2.0.18']
+    paths: ['.github/workflows/maestro-offline-trial.yml']
+permissions:
+  contents: read
+jobs:
+  offline-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+    steps:
+      - name: Fetch pinned public APK and official Maestro release
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o maestro.zip
+          echo '8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  maestro.zip' | sha256sum -c -
+          unzip -q maestro.zip -d maestro-cli
+          MAESTRO="$(find "$RUNNER_TEMP/maestro-cli" -type f -path '*/bin/maestro' -print -quit)"
+          test -n "$MAESTRO"
+          chmod +x "$MAESTRO"
+          echo "MAESTRO=$MAESTRO" >> "$GITHUB_ENV"
+          "$MAESTRO" --version
+          curl -fL --retry 3 https://github.com/chrisquire80/milan-partite/releases/download/android-v2.0.18-test/milan-partite-2.0.18-test.apk -o milan-trial.apk
+          echo '6d4d09c6c61f6d14eaba8caeeb78ed3d1a4effd37ca7da5acf1bcb63b32046d2  milan-trial.apk' | sha256sum -c -
+      - name: Boot a blank Android emulator on runner KVM
+        shell: bash
+        run: |
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$BIN/sdkmanager" "emulator" "platform-tools" "system-images;android-34;default;x86_64"
+          echo no | "$BIN/avdmanager" create avd --force --name milan-trial --package 'system-images;android-34;default;x86_64'
+          nohup "$ANDROID_HOME/emulator/emulator" -avd milan-trial -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 160 adb wait-for-device
+          timeout 180 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -qx 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb root
+          timeout 60 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Install original APK, isolate app traffic and seed synthetic score
+        shell: bash
+        run: |
+          PKG=it.milanpartite.next.test
+          adb install "$RUNNER_TEMP/milan-trial.apk"
+          UID_NUM="$(adb shell pm list packages -U "$PKG" | tr -d '\r' | sed -n 's/^package:it\.milanpartite\.next\.test uid:\([0-9][0-9]*\)$/\1/p')"
+          [[ "$UID_NUM" =~ ^[0-9]+$ ]]
+          adb shell iptables -I OUTPUT -m owner --uid-owner "$UID_NUM" -j REJECT
+          adb shell ip6tables -I OUTPUT -m owner --uid-owner "$UID_NUM" -j REJECT
+          adb shell iptables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j REJECT
+          adb shell ip6tables -C OUTPUT -m owner --uid-owner "$UID_NUM" -j REJECT
+          echo "APK blocked for IPv4 and IPv6 inside emulator; host network unmodified."
+          python3 - <<'PY' | adb shell -T "run-as it.milanpartite.next.test sh -c 'mkdir -p shared_prefs && cat > shared_prefs/milan2.xml'"
+          import json, time, xml.etree.ElementTree as ET
+          now=int(time.time()*1000)
+          root=ET.Element("map")
+          ET.SubElement(root,"boolean",name="noSpoiler",value="false")
+          ET.SubElement(root,"boolean",name="matchDayEnabled",value="false")
+          ET.SubElement(root,"string",name="snapshot").text=json.dumps({
+            "matches":[{"id":"maestro-fixture","competition":"Test sintetico","kickoff":now-7200000,
+              "home":"AC Milan","away":"Como","h":7,"a":3,"status":"FT","source":"Maestro fixture"}],
+            "updated":now,"source":"Maestro fixture","remaining":None,"note":"","stale":False})
+          print(ET.tostring(root, encoding="unicode"))
+          PY
+      - name: Run Maestro persistence and score-redaction trial
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          cat > no-spoiler.yaml <<'YAML'
+          appId: it.milanpartite.next.test
+          ---
+          - launchApp:
+              clearState: false
+          - assertVisible:
+              text: "No spoiler"
+          - assertVisible:
+              text: ".*AC Milan: 7; Como: 3.*"
+          - tapOn:
+              text: "No spoiler"
+          - assertVisible:
+              text: "No spoiler ON"
+          - assertNotVisible:
+              text: ".*AC Milan: 7; Como: 3.*"
+          - stopApp
+          - launchApp:
+              clearState: false
+          - assertVisible:
+              text: "No spoiler ON"
+          - assertVisible:
+              text: "Risultati e classifica nascosti"
+          - assertNotVisible:
+              text: ".*AC Milan: 7; Como: 3.*"
+          YAML
+          "$MAESTRO" test no-spoiler.yaml --format junit --output maestro-no-spoiler.xml
+          cat maestro-no-spoiler.xml
+          adb shell am force-stop it.milanpartite.next.test
+          adb shell run-as it.milanpartite.next.test cat shared_prefs/milan2.xml | grep -q '<boolean name="noSpoiler" value="true"'
+          echo 'MAESTRO PASS: toggle, persisted after force-stop/relaunch, synthetic score absent.'
+      - name: Report emulator diagnostics on failure
+        if: failure()
+        run: |
+          tail -80 "$RUNNER_TEMP/emulator.log" || true
+          adb devices -l || true
