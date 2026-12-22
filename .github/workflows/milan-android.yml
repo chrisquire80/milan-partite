@@ -6,6 +6,7 @@ on:
       - '*.gradle.kts'
       - 'gradle.properties'
       - '.github/workflows/milan-android.yml'
+      - '.github/workflows/milan-test-release.yml'
   workflow_dispatch:
 permissions:
   contents: read
