@@ -13,6 +13,10 @@ internal fun updateDisplay(availableVersion:String?,lastSuccessfulCheck:Long,err
 
 internal data class ChangelogEntry(val version:String,val date:String,val items:List<String>)
 internal val milanChangelog=listOf(
+    ChangelogEntry("2.0.19","22/12/2026",listOf(
+        "Cronaca, statistiche e formazioni mostrano uno stato distinto dei dati, con controlli adattati a schermi piccoli e caratteri grandi.",
+        "Transizioni leggere alla scelta della sezione e accento soltanto su dati effettivamente cambiati e ricevuti dalla stessa fonte. No spoiler e animazioni di sistema rispettati."
+    )),
     ChangelogEntry("2.0.18","19/12/2026",listOf(
         "Contrasto migliorato per testi, pulsanti e stati rossi.",
         "Interruttori e risultati più chiari per i lettori di schermo; punteggio adattato agli schermi piccoli e ai caratteri grandi."

@@ -1,6 +1,7 @@
 package it.milanpartite.next
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -14,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -28,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -502,6 +507,47 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
 @Composable private fun Toggle(label:String,checked:Boolean,onChange:(Boolean)->Unit){
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).toggleable(value=checked,role=Role.Switch,onValueChange=onChange),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));Switch(checked,onCheckedChange=null)}
 }
+private data class DetailMotionCue(val section:DetailSection,val visibleSince:Long,val serial:Int,val tab:Boolean)
+private val detailSections=listOf(DetailSection.EVENTS,DetailSection.STATS,DetailSection.LINEUPS)
+private val detailLabels=listOf("Cronaca","Statistiche","Formazioni")
+private fun detailStatusColor(freshness:DetailFreshness)=when(freshness){
+    DetailFreshness.RECEIVED->Green
+    DetailFreshness.LAST_KNOWN,DetailFreshness.UNVERIFIED->Gold
+    else->Muted
+}
+@Composable private fun DetailTabs(page:Int,detail:MatchDetail,loading:Boolean,failed:Boolean,onSelect:(Int)->Unit){
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        if(maxWidth<310.dp||LocalDensity.current.fontScale>=1.3f){
+            // Stacked controls avoid clipping the names or states at large text sizes.
+            Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                detailLabels.forEachIndexed{i,label->
+                    val status=detailFreshness(detail,detailSections[i],loading,failed)
+                    val selected=i==page
+                    Column(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if(selected)Red.copy(alpha=.14f) else Panel)
+                        .border(1.dp,if(selected)Red else Line,RoundedCornerShape(12.dp))
+                        .selectable(selected=selected,role=Role.Tab,onClick={onSelect(i)}).padding(horizontal=14.dp,vertical=8.dp),
+                        verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        Text(label,fontWeight=if(selected)FontWeight.Bold else FontWeight.Medium,color=White,fontSize=14.sp)
+                        Text(status.label,color=detailStatusColor(status),fontSize=12.sp)
+                    }
+                }
+            }
+        }else{
+            TabRow(selectedTabIndex=page,containerColor=Panel,contentColor=RedText){
+                detailLabels.forEachIndexed{i,label->
+                    val status=detailFreshness(detail,detailSections[i],loading,failed)
+                    Tab(selected=page==i,onClick={onSelect(i)},text={
+                        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                            Text(label,fontSize=12.sp,fontWeight=if(page==i)FontWeight.Bold else FontWeight.Medium,color=White,textAlign=TextAlign.Center)
+                            Text(status.label,fontSize=10.sp,color=detailStatusColor(status),textAlign=TextAlign.Center)
+                        }
+                    })
+                }
+            }
+        }
+    }
+}
 @Composable private fun DetailView(c:MainActivity,m:Match,hidden:Boolean,snapshot:Snapshot,visibleSince:Long,onReveal:()->Unit,onCalendar:()->Unit,onRefreshMatch:(Boolean)->Unit){
     MatchCard(m,hidden,{},hero=true,interactive=false,snapshot=snapshot,visibleSince=visibleSince)
     if(m.scheduled)OutlinedButton(onClick=onCalendar,modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}
@@ -517,16 +563,45 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
     var page by remember(key){mutableIntStateOf(if(m.scheduled)2 else 0)}
     var manual by remember(key){mutableIntStateOf(0)}
     var manualHandled by remember(key){mutableIntStateOf(0)}
+    var motionSerial by remember(key){mutableIntStateOf(0)}
+    var motionCue by remember(key){mutableStateOf<DetailMotionCue?>(null)}
+    val motion=remember(key){Animatable(0f)}
+    val latestVisibleSince=rememberUpdatedState(visibleSince)
+    val latestSnapshot=rememberUpdatedState(snapshot)
+    fun requestMotion(section:DetailSection,epoch:Long,tab:Boolean){
+        motionCue=DetailMotionCue(section,epoch,++motionSerial,tab)
+    }
+    LaunchedEffect(key,motionCue,visibleSince){
+        motion.snapTo(0f)
+        val cue=motionCue
+        if(cue!=null&&cue.visibleSince==visibleSince&&visibleSince>0&&ValueAnimator.areAnimatorsEnabled()){
+            motion.snapTo(1f)
+            motion.animateTo(0f,tween(if(cue.tab)190 else 380))
+        }
+    }
     LaunchedEffect(key,m.status,m.homeGoals,m.awayGoals,manual){
         var force=manual>manualHandled
         manualHandled=manual
         while(isActive){
+            val before=detail
+            val beforeFailed=error.isNotBlank()
+            if(motionCue?.tab==false)motionCue=null
+            val sectionAtStart=detailSections[page]
+            val epochAtStart=latestVisibleSince.value
             loading=true;error=""
             try{
                 val nearKickoff=m.scheduled&&m.kickoff>0&&m.kickoff-System.currentTimeMillis() in -90*60_000L..15*60_000L
                 if(force||m.live||nearKickoff)onRefreshMatch(force)
-                detail=Repository.detail(c,m,force=force)
-            }catch(e:Exception){if(e is CancellationException)throw e;error="Dettagli non aggiornati"}
+                val received=Repository.detail(c,m,force=force)
+                detail=received
+                val now=System.currentTimeMillis()
+                val snap=latestSnapshot.value
+                if(!beforeFailed&&epochAtStart==latestVisibleSince.value&&sectionAtStart==detailSections[page]&&
+                    detailRefreshMotion(before,received,sectionAtStart,epochAtStart,now,
+                        !snap.stale&&!widgetLiveIsStale(snap,m,now),ValueAnimator.areAnimatorsEnabled())){
+                    requestMotion(sectionAtStart,epochAtStart,false)
+                }
+            }catch(e:Exception){if(e is CancellationException)throw e;error="Dettagli non aggiornati";if(motionCue?.tab==false)motionCue=null}
             finally{loading=false}
             force=false
             if(m.finished||(!m.live&&!m.scheduled))break
@@ -546,16 +621,26 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         if(error.isNotBlank())Text(error,color=Gold,fontSize=12.sp)
         if(!loading&&!detail.hasData)Text("Nessun dettaglio disponibile dalla fonte. Non tutti i feed offrono cronaca, statistiche o formazioni.",color=Muted,fontSize=12.sp)
     }
-    TabRow(selectedTabIndex=page,containerColor=Panel,contentColor=RedText){
-        listOf("Cronaca","Statistiche","Formazioni").forEachIndexed{i,t->
-            val section=listOf(DetailSection.EVENTS,DetailSection.STATS,DetailSection.LINEUPS)[i]
-            val available=detail.origins.containsKey(section)
-            Tab(selected=page==i,onClick={page=i},text={Text(t,fontSize=12.sp,color=if(available||page==i)White else Muted)})
+    DetailTabs(page,detail,loading,error.isNotBlank()){next->
+        if(next!=page){
+            val animate=detailTabMotion(detailSections[page],detailSections[next],!loading||detail.hasData,
+                visibleSince,ValueAnimator.areAnimatorsEnabled())
+            page=next
+            if(animate)requestMotion(detailSections[next],visibleSince,true)else motionCue=null
         }
     }
-    if(!loading||detail.hasData)when(page){
+    val cue=motionCue
+    val activeCue=cue!=null&&cue.visibleSince==visibleSince&&visibleSince>0&&cue.section==detailSections[page]&&ValueAnimator.areAnimatorsEnabled()
+    // Never crossfade outgoing content. The new tab is readable immediately; a refresh only accents a small status line.
+    val accent=if(activeCue&&cue?.tab==false&&!loading&&error.isBlank()&&
+        detailFreshness(detail,detailSections[page],false,false)==DetailFreshness.RECEIVED)motion.value else 0f
+    Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(lerp(Line,RedText,accent)))
+    if(!loading||detail.hasData)Column(Modifier.fillMaxWidth().graphicsLayer{
+        translationY=if(activeCue&&cue?.tab==true&&ValueAnimator.areAnimatorsEnabled())6.dp.toPx()*motion.value else 0f
+    },verticalArrangement=Arrangement.spacedBy(12.dp)){
+    when(page){
         0->Section("Cronaca"){
-            DetailSource(detail,DetailSection.EVENTS)
+            DetailSource(detail,DetailSection.EVENTS,loading,error.isNotBlank())
             if(detail.events.isEmpty())Text(if(m.scheduled)"La cronaca sarà disponibile quando la fonte pubblicherà gli eventi." else "Cronaca non disponibile dalla fonte.",color=Muted)
             detail.events.sortedByDescending(::eventMinuteOrder).forEach{e->
                 Row(verticalAlignment=Alignment.Top){
@@ -570,7 +655,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             }
         }
         1->Section("Statistiche"){
-            DetailSource(detail,DetailSection.STATS)
+            DetailSource(detail,DetailSection.STATS,loading,error.isNotBlank())
             if(detail.stats.isEmpty())Text(if(m.scheduled)"Statistiche disponibili solo dopo il calcio d’inizio, se fornite." else "Statistiche non disponibili dalla fonte.",color=Muted)
             else Row(Modifier.fillMaxWidth()){
                 Text(m.home,modifier=Modifier.weight(1f),fontSize=12.sp,fontWeight=FontWeight.Bold,color=RedText)
@@ -587,7 +672,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         }
         else->{
             Section("Formazioni"){
-                DetailSource(detail,DetailSection.LINEUPS)
+                DetailSource(detail,DetailSection.LINEUPS,loading,error.isNotBlank())
                 if(detail.lineups.isEmpty())Text("Formazioni non ancora disponibili dalla fonte.",color=Muted)
                 else if(detail.lineups.size<2||detail.lineups.any{it.starters.size<11})Text("Elenco parziale fornito dalla fonte. Non indica una formazione completa.",color=Gold,fontSize=12.sp)
             }
@@ -604,13 +689,15 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
             }
         }
     }
-}
-@Composable private fun DetailSource(detail:MatchDetail,section:DetailSection){
-    detail.origins[section]?.let{origin->
-        val cached=section in detail.cachedSections
-        Text((if(cached)"Ultimo dato disponibile" else "Fonte")+": "+origin.source+" · "+formatDate(origin.observedAt),
-            fontSize=11.sp,color=if(cached)Gold else Muted)
     }
+}
+@Composable private fun DetailSource(detail:MatchDetail,section:DetailSection,loading:Boolean,failed:Boolean){
+    val status=detailFreshness(detail,section,loading,failed)
+    val origin=detail.origins[section]
+    if(origin!=null&&(status==DetailFreshness.RECEIVED||status==DetailFreshness.LAST_KNOWN)){
+        Text((if(status==DetailFreshness.LAST_KNOWN)"Ultimo dato disponibile" else "Fonte")+": "+origin.source+" · "+formatDate(origin.observedAt),
+            fontSize=12.sp,color=if(status==DetailFreshness.LAST_KNOWN)Gold else Muted)
+    }else if(status==DetailFreshness.UNVERIFIED){Text("Fonte o data di osservazione non indicata",fontSize=12.sp,color=Gold)}
 }
 @Composable private fun Pitch(l:TeamLineup){
     val rows=l.positioned.mapNotNull{p->p.grid.substringBefore(":").toIntOrNull()?.let{it to p}}.groupBy({it.first},{it.second})
