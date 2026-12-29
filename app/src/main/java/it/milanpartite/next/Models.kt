@@ -57,7 +57,7 @@ data class MatchDetail(val events:List<Event> = emptyList(),val lineups:List<Tea
     val hasData get()=events.isNotEmpty()||lineups.isNotEmpty()||stats.isNotEmpty()
     val complete get()=events.isNotEmpty()&&stats.isNotEmpty()&&lineups.size>=2&&lineups.all{it.starters.size>=11}
 }
-data class Standing(val rank:Int,val team:String,val played:Int,val difference:Int,val points:Int,val logoId:Int=0)
+data class Standing(val rank:Int,val team:String,val played:Int,val difference:Int,val points:Int,val logoId:Int=0,val form:String="")
 data class Snapshot(val matches:List<Match> = emptyList(),val updated:Long=0,val source:String="",val remaining:Int?=null,val note:String="",val stale:Boolean=false) {
     val active get()=matches.firstOrNull{it.live}
     val next get()=matches.filter{it.scheduled && it.kickoff>=System.currentTimeMillis()-3600000}.minByOrNull{it.kickoff}

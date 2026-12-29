@@ -88,10 +88,21 @@ class LiveScore:Provider {
     }
     override fun standings(leagueId:Int,season:Int):List<Standing> {
         val data=request("get_standings",JSONObject().put("league_key","ItalySerieA"))
-            .optJSONObject("structuredContent")?.optJSONArray("table")?:throw ApiFailure(502,"Classifica LiveScore non disponibile")
-        return data.objects().map{Standing(it.optInt("position"),it.optString("team"),it.optInt("played"),it.optInt("goalDifference"),it.optInt("points"))}
+            .optJSONObject("structuredContent")?:throw ApiFailure(502,"Classifica LiveScore non disponibile")
+        return parseStandingsTable(data)
     }
     companion object {
+        internal fun parseStandingsTable(data:JSONObject):List<Standing> =
+            data.optJSONArray("table")?.objects().orEmpty().mapNotNull{row->
+                val name=row.optString("team").takeIf{it.isNotBlank()&&it!="null"}?:return@mapNotNull null
+                val rank=strictTableInt(row,"position")?.takeIf{it>0}?:return@mapNotNull null
+                val played=strictTableInt(row,"played")?.takeIf{it>=0}?:return@mapNotNull null
+                val difference=strictTableInt(row,"goalDifference")?:return@mapNotNull null
+                val points=strictTableInt(row,"points")?:return@mapNotNull null
+                val form=row.optString("form").takeIf{parseLeagueForm(it).isNotEmpty()}.orEmpty()
+                Standing(rank,name,played,difference,points,form=form)
+            }
+
         private val dateTime=DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm")
         private val line=Regex("^- (\\d{2}/\\d{2}/\\d{4}) ([^·]+) · (.+?) · match ([A-Za-z0-9_]+) · https://football-mania\\.com/[^ ]+ \\((.+)\\)$")
         private val score=Regex("^(.+?) (\\d+) - (\\d+) (.+)$")

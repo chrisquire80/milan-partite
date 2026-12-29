@@ -222,7 +222,11 @@ private fun MilanApp(activity:MainActivity){
                     if(noSpoiler)Row(verticalAlignment=Alignment.CenterVertically){Text("Risultati e classifica nascosti",color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f));TextButton(onClick={revealed=!revealed}){Text(if(revealed)"Nascondi" else "Mostra risultati")}}
                     val main=snap.active?:snap.next?:snap.recent
                     if(main!=null){
-                        MatchCard(main,noSpoiler&&!revealed,onOpen={selected=main;revealed=false},hero=true,snapshot=snap,visibleSince=if(noSpoiler)0L else visibleSince)
+                        MatchCard(main,noSpoiler&&!revealed,onOpen={selected=main;revealed=false},hero=true,interactive=false,snapshot=snap,visibleSince=if(noSpoiler)0L else visibleSince)
+                        MatchDayActions(
+                            onOpen={selected=main;revealed=false},
+                            onAlerts={tab="Avvisi";revealed=false}
+                        )
                         if(main.scheduled&&main.kickoff>0)OutlinedButton(onClick={calendar(main)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),border=BorderStroke(1.dp,Line)){Icon(Icons.Default.DateRange,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Aggiungi al calendario",color=White)}
                     } else Section("Prima configurazione"){Text("LiveScore MCP carica il calendario senza chiave. Configura API-Football solo per migliorare la diretta.",color=Muted);Button(onClick={tab="Altro"}){Text("Configura fonti")}}
                     val canMonitor=snap.active!=null||(snap.next?.kickoff?:Long.MAX_VALUE)<=System.currentTimeMillis()+30*60000
@@ -230,7 +234,10 @@ private fun MilanApp(activity:MainActivity){
                         Button(onClick={monitor()},modifier=Modifier.weight(1f)){Text("Segui live")}
                         OutlinedButton(onClick={activity.stopService(Intent(activity,MatchPollService::class.java));message="Monitoraggio terminato"},modifier=Modifier.weight(1f)){Text("Ferma")}
                     }
-                    if(!noSpoiler||revealed)RecentForm(snap.matches)
+                    if(!noSpoiler||revealed){
+                        if(main?.scheduled==true)MatchDayPreview(activity,main,snap)
+                        else RecentForm(snap.matches)
+                    }
                     snap.next?.takeIf{it!=main}?.let{Heading("Prossima partita");MatchCard(it,noSpoiler&&!revealed,{selected=it;revealed=false});OutlinedButton(onClick={calendar(it)},modifier=Modifier.fillMaxWidth()){Text("Aggiungi al calendario")}}
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Heading("Ultimi risultati",Modifier.weight(1f))
@@ -393,15 +400,115 @@ private fun resultColor(result:String)=when(result){"V"->Green;"P"->Red;else->Go
         Text("${form.count{it=="V"}} vittorie · ${form.count{it=="N"}} pareggi · ${form.count{it=="P"}} sconfitte",fontSize=11.sp,color=Muted)
     }
 }
+@Composable private fun MatchDayActions(onOpen:()->Unit,onAlerts:()->Unit){
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        if(maxWidth<310.dp||LocalDensity.current.fontScale>=1.3f){
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Button(onClick=onOpen,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Apri Centro partita")}
+                OutlinedButton(onClick=onAlerts,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Imposta avvisi")}
+            }
+        }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Button(onClick=onOpen,modifier=Modifier.weight(1.5f).heightIn(min=48.dp)){Text("Apri Centro partita",textAlign=TextAlign.Center)}
+            OutlinedButton(onClick=onAlerts,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text("Imposta avvisi",textAlign=TextAlign.Center)}
+        }
+    }
+}
+
+@Composable private fun MatchDayFormRow(team:String,logoId:Int,form:List<String>,detail:String){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            TeamBadge(team,30,logoId)
+            Column(Modifier.weight(1f)){
+                Text(team,color=White,fontWeight=FontWeight.Bold)
+                Text(detail,color=Muted,fontSize=11.sp)
+            }
+        }
+        if(form.isNotEmpty()){
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                form.forEach{result->
+                    val color=resultColor(result)
+                    Box(Modifier.sizeIn(minWidth=36.dp,minHeight=36.dp).background(color.copy(alpha=.15f),RoundedCornerShape(10.dp))
+                        .border(1.dp,color.copy(alpha=.35f),RoundedCornerShape(10.dp)).padding(8.dp),contentAlignment=Alignment.Center){
+                        Text(result,color=if(color==Red)RedText else color,fontWeight=FontWeight.Black,fontSize=15.sp,
+                            modifier=Modifier.clearAndSetSemantics{contentDescription=resultName(result)})
+                    }
+                }
+            }
+        }else Text("Forma non disponibile",color=Muted,fontSize=12.sp)
+    }
+}
+
+/** Only composed while result details are visible. Never treat a partial Milan
+ * calendar as the opponent's fixture history. */
+@Composable private fun MatchDayPreview(c:MainActivity,m:Match,snapshot:Snapshot){
+    val now=System.currentTimeMillis()
+    var table by remember(detailKey(m),m.kickoff){mutableStateOf<MatchDayTable?>(null)}
+    var checking by remember(detailKey(m),m.kickoff){mutableStateOf(false)}
+    val eligible=matchDayTableEligible(m,now,false)
+    LaunchedEffect(detailKey(m),m.kickoff,eligible,snapshot.updated){
+        if(!eligible){table=null;checking=false;return@LaunchedEffect}
+        checking=true
+        try{table=Repository.matchDayTable(c,m,false)}
+        catch(e:Exception){if(e is CancellationException)throw e;table=null}
+        finally{checking=false}
+    }
+    val observed=table?.takeIf{eligible&&it.season==seasonAt(now)&&it.observedAt in 1L..now}
+    val comparison=matchDayComparison(m,observed?.rows.orEmpty(),false)
+    val homeMilan=milanIsHome(m)
+    val teams=listOf(m.home to m.homeLogoId,m.away to m.awayLogoId)
+    Section("Forma recente"){
+        if(checking&&observed==null)Text("In controllo · forma di campionato",color=Muted,fontSize=12.sp)
+        teams.forEachIndexed{i,(team,logoId)->
+            // A single, unambiguous table row can contribute league form.
+            val standing=matchDayStandingForTeam(team,comparison)
+            val leagueForm=parseLeagueForm(standing?.form.orEmpty())
+            val isMilan=if(i==0)homeMilan else !homeMilan
+            val archiveForm=if(isMilan&&leagueForm.isEmpty())
+                recentVerifiedForm(snapshot.matches,team,minOf(now,m.kickoff)) else emptyList()
+            val form=leagueForm.ifEmpty{archiveForm}
+            val caption=when{
+                leagueForm.isNotEmpty()->"Campionato · ${leagueForm.size} risultati · ${observed?.source.orEmpty()}"
+                archiveForm.isNotEmpty()->"Archivio Milan · ${archiveForm.size} risultati disponibili" + if(snapshot.stale)" · ultimo dato" else ""
+                else->"Sequenza non fornita dalla fonte"
+            }
+            MatchDayFormRow(team,logoId,form,caption)
+            if(i==0)HorizontalDivider(color=Line)
+        }
+        Text("V vittoria · N pareggio · P sconfitta",color=Muted,fontSize=11.sp)
+    }
+    Section("Confronto in classifica"){
+        when{
+            !eligible->Text("Classifica di confronto disponibile solo per la prossima gara di Serie A della stagione corrente.",color=Muted,fontSize=12.sp)
+            checking&&observed==null->Text("Classifica in controllo…",color=Muted,fontSize=12.sp)
+            observed==null||comparison.isEmpty()->Text("Classifica non disponibile dalla fonte.",color=Muted,fontSize=12.sp)
+            else->{
+                Text("Serie A · ${observed.source} · ${formatDate(observed.observedAt)}",color=Muted,fontSize=11.sp)
+                comparison.forEach{row->
+                    val isMilan=sameTeam(row.team,"Milan")
+                    Column(Modifier.fillMaxWidth().background(if(isMilan)Red.copy(alpha=.12f)else Bg,RoundedCornerShape(10.dp))
+                        .padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("#${row.rank}",color=if(isMilan)RedText else Muted,fontWeight=FontWeight.Bold)
+                            TeamBadge(row.team,30,row.logoId)
+                            Text(row.team,modifier=Modifier.weight(1f),fontWeight=FontWeight.Bold,color=White)
+                        }
+                        Text("${row.played} giocate  ·  ${row.points} punti",color=White,fontSize=13.sp)
+                    }
+                }
+                if(comparison.size!=2)Text("Confronto parziale: manca una delle due squadre.",color=Gold,fontSize=12.sp)
+            }
+        }
+    }
+}
+
 @Composable private fun KickoffCountdown(kickoff:Long){
     var now by remember(kickoff){mutableLongStateOf(System.currentTimeMillis())}
     LaunchedEffect(kickoff){while(isActive){now=System.currentTimeMillis();delay(30000)}}
-    val minutes=(kickoff-now).coerceAtLeast(0L)/60000
-    if(kickoff<=0||minutes<=0)return
-    val days=minutes/1440;val hours=minutes%1440/60;val mins=minutes%60
+    if(kickoff<=0||kickoff<=now)return
+    val countdown=widgetCountdown(kickoff-now)
     Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.22f),RoundedCornerShape(12.dp)).padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
         Text("Al calcio d'inizio",modifier=Modifier.weight(1f),fontSize=11.sp,color=Muted)
-        Text(if(days>0)"${days}g ${hours}h ${mins}m" else "${hours}h ${mins}m",color=Gold,fontWeight=FontWeight.Black,fontSize=17.sp)
+        Text(countdown,color=Gold,fontWeight=FontWeight.Black,fontSize=17.sp)
     }
 }
 private fun matchDay(time:Long)=if(time<=0)"Data da definire" else Instant.ofEpochMilli(time).atZone(ZoneId.of("Europe/Rome")).format(DateTimeFormatter.ofPattern("EEE d MMM",Locale.ITALIAN))
@@ -463,12 +570,20 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
                     }else{
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             HeroTeam(m.home,m.homeLogoId,Modifier.weight(1f))
-                            HeroScore(m,concealed,snapshot,visibleSince,Modifier.weight(.85f))
+                            HeroScore(m,concealed,snapshot,visibleSince,Modifier.weight(1.05f))
                             HeroTeam(m.away,m.awayLogoId,Modifier.weight(1f))
                         }
                     }
                 }
                 if(m.scheduled&&m.kickoff>0)KickoffCountdown(m.kickoff)
+                if(m.live&&!concealed&&snapshot!=null&&snapshot.active?.let{equivalent(it,m)}==true){
+                    val now=System.currentTimeMillis()
+                    val stale=widgetLiveIsStale(snapshot,m,now)
+                    Text(if(snapshot.updated>0L&&snapshot.updated<=now)
+                        (if(stale)"Ultimo dato calendario" else "Calendario aggiornato")+" · "+formatDate(snapshot.updated)
+                        else "Aggiornamento calendario non disponibile",
+                        color=if(stale)Gold else Muted,fontSize=11.sp,modifier=Modifier.fillMaxWidth(),textAlign=TextAlign.Center)
+                }
                 if(m.venue.isNotBlank()||m.tv.isNotBlank())Text(listOf(m.venue,m.tv.takeIf{it.isNotBlank()}?.let{"TV · $it"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),color=Muted,fontSize=12.sp)
                 if(interactive){
                     HorizontalDivider(color=Color.White.copy(alpha=.10f))
@@ -498,7 +613,7 @@ private fun matchClock(time:Long)=if(time<=0)"—" else Instant.ofEpochMilli(tim
         val pulse=liveScorePulse(snapshot,m,visibleSince,concealed)
         val scoreSemantics=if(m.scheduled)Modifier else Modifier.clearAndSetSemantics{contentDescription=matchScoreName(m,concealed)}
         Text(if(concealed)"•• – ••" else if(m.scheduled)matchClock(m.kickoff) else m.score,
-            fontSize=if(m.scheduled)30.sp else 31.sp,color=White,fontWeight=FontWeight.Black,textAlign=TextAlign.Center,
+            fontSize=if(m.scheduled)32.sp else 36.sp,color=White,fontWeight=FontWeight.Black,textAlign=TextAlign.Center,
             modifier=scoreSemantics.background(Red.copy(alpha=.22f*pulse),RoundedCornerShape(8.dp)))
         Text(if(m.scheduled)"Calcio d'inizio" else if(concealed)"No spoiler" else if(m.live)"LIVE" else "Risultato",
             color=if(m.live&&!concealed)RedText else Muted,fontSize=10.sp,textAlign=TextAlign.Center)
@@ -608,7 +723,16 @@ private fun detailStatusColor(freshness:DetailFreshness)=when(freshness){
             delay(matchCenterCacheMillis(m,System.currentTimeMillis()))
         }
     }
-    Section("Centro partita"){
+    fun selectDetailPage(next:Int){
+        if(next!=page){
+            val animate=detailTabMotion(detailSections[page],detailSections[next],!loading||detail.hasData,
+                visibleSince,ValueAnimator.areAnimatorsEnabled())
+            page=next
+            if(animate)requestMotion(detailSections[next],visibleSince,true)else motionCue=null
+        }
+    }
+    DetailTabs(page,detail,loading,error.isNotBlank(),::selectDetailPage)
+    Section("Aggiornamento partita"){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
                 Text(if(m.live)"Aggiornamento automatico in diretta" else if(m.scheduled)"Le formazioni arrivano dalla fonte dati" else "Dati conclusivi della partita",
@@ -620,14 +744,6 @@ private fun detailStatusColor(freshness:DetailFreshness)=when(freshness){
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank())Text(error,color=Gold,fontSize=12.sp)
         if(!loading&&!detail.hasData)Text("Nessun dettaglio disponibile dalla fonte. Non tutti i feed offrono cronaca, statistiche o formazioni.",color=Muted,fontSize=12.sp)
-    }
-    DetailTabs(page,detail,loading,error.isNotBlank()){next->
-        if(next!=page){
-            val animate=detailTabMotion(detailSections[page],detailSections[next],!loading||detail.hasData,
-                visibleSince,ValueAnimator.areAnimatorsEnabled())
-            page=next
-            if(animate)requestMotion(detailSections[next],visibleSince,true)else motionCue=null
-        }
     }
     val cue=motionCue
     val activeCue=cue!=null&&cue.visibleSince==visibleSince&&visibleSince>0&&cue.section==detailSections[page]&&ValueAnimator.areAnimatorsEnabled()
@@ -654,20 +770,42 @@ private fun detailStatusColor(freshness:DetailFreshness)=when(freshness){
                 HorizontalDivider(color=Line)
             }
         }
-        1->Section("Statistiche"){
-            DetailSource(detail,DetailSection.STATS,loading,error.isNotBlank())
-            if(detail.stats.isEmpty())Text(if(m.scheduled)"Statistiche disponibili solo dopo il calcio d’inizio, se fornite." else "Statistiche non disponibili dalla fonte.",color=Muted)
-            else Row(Modifier.fillMaxWidth()){
-                Text(m.home,modifier=Modifier.weight(1f),fontSize=12.sp,fontWeight=FontWeight.Bold,color=RedText)
-                Text(m.away,modifier=Modifier.weight(1f),textAlign=TextAlign.End,fontSize=12.sp,fontWeight=FontWeight.Bold,color=Muted)
-            }
-            detail.stats.forEach{st->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text(st.home,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp))
-                    Text(statLabelItalian(st.label),color=Muted,fontSize=12.sp,modifier=Modifier.weight(1f).padding(horizontal=6.dp),textAlign=TextAlign.Center)
-                    Text(st.away,fontWeight=FontWeight.Black,modifier=Modifier.widthIn(min=36.dp),textAlign=TextAlign.End)
+        1->{
+            val homeColor=if(milanIsHome(m))Red else Color(0xFF75A6EF)
+            val awayColor=if(milanIsHome(m))Color(0xFF75A6EF) else Red
+            Section("Statistiche partita"){
+                DetailSource(detail,DetailSection.STATS,loading,error.isNotBlank())
+                if(detail.stats.isEmpty())Text(if(m.scheduled)"Statistiche disponibili solo dopo il calcio d’inizio, se fornite." else "Statistiche non disponibili dalla fonte.",color=Muted)
+                else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(m.home,modifier=Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.Bold,color=if(milanIsHome(m))RedText else homeColor)
+                    Text(m.away,modifier=Modifier.weight(1f),textAlign=TextAlign.End,fontSize=13.sp,fontWeight=FontWeight.Bold,color=if(milanIsHome(m))awayColor else RedText)
                 }
-                comparableStatRatio(st.home,st.away)?.let{ratio->LinearProgressIndicator(progress={ratio},modifier=Modifier.fillMaxWidth(),color=Red,trackColor=Color(0xFF566478))}
+                matchDayOrderedStats(detail.stats).forEach{st->
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Text(statLabelItalian(st.label),color=Muted,fontSize=13.sp,modifier=Modifier.fillMaxWidth(),textAlign=TextAlign.Center)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            Text(st.home,fontWeight=FontWeight.Black,modifier=Modifier.weight(1f))
+                            Text(st.away,fontWeight=FontWeight.Black,modifier=Modifier.weight(1f),textAlign=TextAlign.End)
+                        }
+                        comparableStatRatio(st.home,st.away)?.let{ratio->
+                            LinearProgressIndicator(progress={ratio},modifier=Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),color=homeColor,trackColor=awayColor)
+                        }
+                    }
+                }
+            }
+            if(!m.scheduled){
+                Section("Mappa tiri"){
+                    Text("Non disponibile dalla fonte",color=Gold,fontWeight=FontWeight.SemiBold)
+                    Text("Le fonti attuali forniscono i totali dei tiri, non le coordinate. Nessuna posizione viene stimata.",color=Muted,fontSize=12.sp)
+                }
+                detail.events.filter{eventMinuteOrder(it)>=0}.maxByOrNull(::eventMinuteOrder)?.let{event->
+                    Section("Ultimo evento disponibile"){
+                        DetailSource(detail,DetailSection.EVENTS,loading,error.isNotBlank())
+                        Text(listOf("${event.minute}′",eventTypeItalian(event.type),event.player).filter{it.isNotBlank()}.joinToString(" · "),fontWeight=FontWeight.Bold)
+                        Text(event.team,color=Muted,fontSize=12.sp)
+                        TextButton(onClick={selectDetailPage(0)}){Text("Apri cronaca");Icon(Icons.Default.KeyboardArrowRight,null)}
+                    }
+                }
             }
         }
         else->{

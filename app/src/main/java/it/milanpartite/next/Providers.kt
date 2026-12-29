@@ -25,6 +25,9 @@ object Http {
         } finally {conn.disconnect()}
     }
 }
+internal fun strictTableInt(row:JSONObject,key:String):Int? =
+    row.opt(key)?.toString()?.toIntOrNull()
+
 interface Provider {
     val name:String
     fun schedule():Pair<List<Match>,Int?>
@@ -75,12 +78,25 @@ class ApiFootball(private val token:String, private val quota:(Int?)->Unit = {})
         val p=rows.objects().singleOrNull{row->parse(row)?.let{it.id==match.id&&equivalent(it,match)}==true}?:return MatchDetail()
         return parseDetail(p,match)
     }
-    override fun standings(leagueId:Int,season:Int):List<Standing>{
-        val response=get("standings?league=$leagueId&season=$season").json.optJSONArray("response")?:return emptyList()
-        val table=response.optJSONObject(0)?.optJSONObject("league")?.optJSONArray("standings")?.optJSONArray(0)?:return emptyList()
-        return table.objects().map{Standing(it.optInt("rank"),it.optJSONObject("team")?.optString("name").orEmpty(),it.optJSONObject("all")?.optInt("played")?:0,it.optInt("goalsDiff"),it.optInt("points"),it.optJSONObject("team")?.optInt("id")?:0)}
-    }
+    override fun standings(leagueId:Int,season:Int):List<Standing> =
+        parseStandingsResponse(get("standings?league=$leagueId&season=$season").json,leagueId,season)
     companion object {
+        internal fun parseStandingsResponse(data:JSONObject,leagueId:Int,season:Int):List<Standing> {
+            val league=data.optJSONArray("response")?.objects().orEmpty().mapNotNull{it.optJSONObject("league")}
+                .singleOrNull{strictTableInt(it,"id")==leagueId&&strictTableInt(it,"season")==season}?:return emptyList()
+            val tables=league.optJSONArray("standings")?:return emptyList()
+            if(tables.length()!=1)return emptyList()
+            return tables.optJSONArray(0)?.objects().orEmpty().mapNotNull{row->
+                val team=row.optJSONObject("team")?:return@mapNotNull null
+                val name=team.optString("name").takeIf{it.isNotBlank()&&it!="null"}?:return@mapNotNull null
+                val rank=strictTableInt(row,"rank")?.takeIf{it>0}?:return@mapNotNull null
+                val played=row.optJSONObject("all")?.let{strictTableInt(it,"played")}?.takeIf{it>=0}?:return@mapNotNull null
+                val difference=strictTableInt(row,"goalsDiff")?:return@mapNotNull null
+                val points=strictTableInt(row,"points")?:return@mapNotNull null
+                val form=row.optString("form").takeIf{parseLeagueForm(it).isNotEmpty()}.orEmpty()
+                Standing(rank,name,played,difference,points,team.optInt("id"),form)
+            }
+        }
         fun parseDetail(p:JSONObject,match:Match):MatchDetail {
             val parsed=parse(p)?:return MatchDetail()
             if(parsed.id!=match.id||!equivalent(parsed,match))return MatchDetail()

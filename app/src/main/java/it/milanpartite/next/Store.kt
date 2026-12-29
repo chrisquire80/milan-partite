@@ -150,7 +150,9 @@ object Repository {
     private val lock=Mutex()
     private var lastAttempt=0L
     private val details=linkedMapOf<String,Pair<Match,MatchDetail>>()
-    private var tableCache:Pair<Long,List<Standing>>?=null
+    private var tableCache:MatchDayTable?=null
+    private var previewCache:MatchDayTable?=null
+    private var previewAttempt:Pair<Int,Long>?=null
     private fun providers(s:Store):List<Provider> = buildList{
         val key=s.secret("football")
         if(key.isNotBlank()&&System.currentTimeMillis()>=s.cooldown)add(ApiFootball(key){remaining-> if(remaining!=null){s.remaining=remaining;if(remaining==0)s.cooldown=nextUtcDay()}})
@@ -269,12 +271,50 @@ object Repository {
             result
         }
     }
+    /** The same free current-season table also backs the existing Classifica screen. */
+    private fun liveScoreTable(now:Long,season:Int):MatchDayTable {
+        tableCache?.takeIf{it.season==season&&now-it.observedAt in 0L until 1_800_000L}?.let{return it}
+        val table=MatchDayTable(LiveScore().standings(135,season),"LiveScore MCP",System.currentTimeMillis(),season)
+        tableCache=table
+        return table
+    }
+
     suspend fun standings(context:Context):List<Standing> = withContext(Dispatchers.IO){
         lock.withLock{
             val now=System.currentTimeMillis()
-            tableCache?.takeIf{now-it.first<1800000}?.let{return@withLock it.second}
-            val season=java.time.LocalDate.now().let{if(it.monthValue>=7)it.year else it.year-1}
-            LiveScore().standings(135,season).also{tableCache=now to it}
+            liveScoreTable(now,seasonAt(now)).rows
+        }
+    }
+
+    /** Preview only: no extra polling, no guesswork from a different competition.
+     * A known quota above ten is required before requesting the optional API table. */
+    internal suspend fun matchDayTable(context:Context,m:Match,hidden:Boolean):MatchDayTable?=withContext(Dispatchers.IO){
+        lock.withLock{
+            val now=System.currentTimeMillis()
+            if(!matchDayTableEligible(m,now,hidden))return@withLock null
+            val store=Store(context)
+            val season=seasonAt(now)
+            previewCache?.takeIf{it.season==season&&now-it.observedAt in 0L until 1_800_000L}?.let{return@withLock it}
+            if(previewAttempt?.let{it.first==season&&now-it.second in 0L until 1_800_000L}==true)return@withLock null
+            previewAttempt=season to now
+            val api=if(matchDayApiAllowed(store.remaining,hidden))providers(store).filterIsInstance<ApiFootball>().firstOrNull() else null
+            if(api!=null){
+                try{
+                    val rows=api.standings(135,season)
+                    if(rows.isNotEmpty()){
+                        return@withLock MatchDayTable(rows,api.name,System.currentTimeMillis(),season).also{previewCache=it}
+                    }
+                }catch(e:Exception){
+                    if(e is kotlinx.coroutines.CancellationException){previewAttempt=null;throw e}
+                    if(e is ApiFailure&&e.code==429)store.cooldown=if(store.remaining!=null&&store.remaining!!<=0)nextUtcDay()else now+15*60_000
+                }
+            }
+            try{
+                liveScoreTable(now,season).takeIf{it.rows.isNotEmpty()}?.also{previewCache=it}
+            }catch(e:Exception){
+                if(e is kotlinx.coroutines.CancellationException){previewAttempt=null;throw e}
+                null
+            }
         }
     }
 }
