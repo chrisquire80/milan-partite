@@ -31,7 +31,7 @@ private val calendarRows=listOf(
 
 internal fun calendarWidgetViews(c:Context,snapshot:Snapshot,fixtures:List<Match>,now:Long,refresh:PendingIntent):RemoteViews{
     val v=RemoteViews(c.packageName,R.layout.match_widget_calendar)
-    v.setTextViewText(R.id.calendar_observed,(if(snapshot.stale)"Offline · " else "")+widgetLastUpdateLabel(snapshot.updated,now))
+    v.setTextViewText(R.id.calendar_observed,(if(snapshot.stale)"Dati non aggiornati · " else "")+widgetLastUpdateLabel(snapshot.updated,now))
     v.setViewVisibility(R.id.calendar_empty,if(fixtures.isEmpty())View.VISIBLE else View.GONE)
     for((i,row) in calendarRows.withIndex()){
         val m=fixtures.getOrNull(i)

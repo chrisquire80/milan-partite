@@ -361,8 +361,8 @@ internal fun matchWidgetViews(c:Context,snap:Snapshot,m:Match?,now:Long,hidden:B
         views.setViewVisibility(R.id.widget_score,if(rowScores)android.view.View.GONE else android.view.View.VISIBLE)
         views.setViewVisibility(R.id.square_home_score,if(rowScores)android.view.View.VISIBLE else android.view.View.GONE)
         views.setViewVisibility(R.id.square_away_score,if(rowScores)android.view.View.VISIBLE else android.view.View.GONE)
-        views.setTextViewText(R.id.square_home_score,if(hidden)"••" else m?.homeGoals?.toString()?:"—")
-        views.setTextViewText(R.id.square_away_score,if(hidden)"••" else m?.awayGoals?.toString()?:"—")
+        views.setTextViewText(R.id.square_home_score,if(hidden)"••" else if(rowScores)m?.homeGoals?.toString()?:"—" else "—")
+        views.setTextViewText(R.id.square_away_score,if(hidden)"••" else if(rowScores)m?.awayGoals?.toString()?:"—" else "—")
     }
     MatchWidget.badge(views,m?.home.orEmpty(),hid,R.id.widget_home_logo,R.id.widget_home_fallback,R.id.widget_home_name)
     MatchWidget.badge(views,m?.away.orEmpty(),aid,R.id.widget_away_logo,R.id.widget_away_fallback,R.id.widget_away_name)

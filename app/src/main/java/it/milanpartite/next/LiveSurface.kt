@@ -7,7 +7,7 @@ fun liveSurface(snapshot:Snapshot,match:Match?,now:Long,hidden:Boolean,lockScore
     if(match?.live!=true)return LiveSurface("Milan Partite · Monitoraggio partita","In attesa del calcio d'inizio",false,false,null)
     val stale=widgetLiveIsStale(snapshot,match,now)
     val known=match.homeGoals!=null&&match.awayGoals!=null
-    val phase=if(match.status=="HT")"Intervallo" else match.minute?.let{"$it′"}?:"Diretta"
+    val phase=if(match.status=="HT")"Intervallo" else match.minute?.takeIf{it in 0..150}?.let{"$it′"}?:"Diretta"
     val body=if(stale)"Ultimo dato noto · "+widgetLastUpdateLabel(snapshot.updated,now) else if(!lockScore)"Apri l'app per i dettagli" else "${match.competition} · $phase · "+widgetLastUpdateLabel(snapshot.updated,now)
     val short=if(known&&sameTeam(match.home,"AC Milan"))"M${match.homeGoals}-${match.awayGoals}"
         else if(known&&sameTeam(match.away,"AC Milan"))"M${match.awayGoals}-${match.homeGoals}" else "LIVE"
