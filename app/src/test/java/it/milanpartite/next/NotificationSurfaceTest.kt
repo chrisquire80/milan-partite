@@ -23,6 +23,8 @@ class NotificationSurfaceTest {
         val snapshot=fixture()
         val privateNote=Notifications.ongoing(context,snapshot)
         assertEquals(Notification.VISIBILITY_PRIVATE,privateNote.visibility)
+        assertEquals("Diretta in corso",privateNote.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertFalse(privateNote.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("73"))
         assertEquals("Milan Partite",privateNote.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertNotNull(privateNote.deleteIntent)
         assertEquals("Rimuovi diretta",privateNote.actions[0].title.toString())

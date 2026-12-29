@@ -1,27 +1,35 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical" android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="5dp" android:paddingBottom="5dp" android:background="@drawable/widget_background">
-<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-<ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_diavolo_app" android:importantForAccessibility="no"/>
-<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:orientation="vertical">
-<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Milan Partite" android:textColor="#EE3346" android:textStyle="bold" android:textSize="11sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"/>
-<TextView android:id="@+id/widget_detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#E3DCE1" android:textSize="10sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"/>
-</LinearLayout>
-<ImageButton android:id="@+id/widget_refresh" android:layout_width="32dp" android:layout_height="32dp" android:background="@drawable/widget_refresh_background" android:src="@drawable/ic_widget_refresh" android:scaleType="centerInside" android:contentDescription="Aggiorna partita"/>
-</LinearLayout>
-<LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical"><LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:paddingStart="2dp" android:paddingEnd="2dp">
-<FrameLayout android:layout_width="38dp" android:layout_height="38dp">
-<ImageView android:id="@+id/widget_home_logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
-<TextView android:id="@+id/widget_home_fallback" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:background="@drawable/widget_logo_background" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:visibility="gone"/>
-</FrameLayout>
-<TextView android:id="@+id/widget_home_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:includeFontPadding="false" android:layout_marginTop="4dp"/>
-</LinearLayout><LinearLayout android:layout_width="0dp" android:layout_weight="1.55" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
-<TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFB567" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false"/>
-<TextView android:id="@+id/widget_score" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="2dp"/>
-<Chronometer android:id="@+id/widget_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFB567" android:textSize="20sp" android:textStyle="bold" android:singleLine="true" android:includeFontPadding="false" android:visibility="gone"/>
-</LinearLayout><LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:paddingStart="2dp" android:paddingEnd="2dp">
-<FrameLayout android:layout_width="38dp" android:layout_height="38dp">
-<ImageView android:id="@+id/widget_away_logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
-<TextView android:id="@+id/widget_away_fallback" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:background="@drawable/widget_logo_background" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:visibility="gone"/>
-</FrameLayout>
-<TextView android:id="@+id/widget_away_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:includeFontPadding="false" android:layout_marginTop="4dp"/>
-</LinearLayout></LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+    <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_diavolo_app" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:orientation="vertical">
+      <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Milan Partite" android:textColor="#EE3346" android:textStyle="bold" android:textSize="11sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end" />
+      <TextView android:id="@+id/widget_detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#E3DCE1" android:textSize="10sp" android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end" />
+    </LinearLayout>
+    <ImageButton android:id="@+id/widget_refresh" android:layout_width="32dp" android:layout_height="32dp" android:background="@drawable/widget_refresh_background" android:src="@drawable/ic_widget_refresh" android:scaleType="centerInside" android:contentDescription="Aggiorna partita" />
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:paddingStart="2dp" android:paddingEnd="2dp">
+      <FrameLayout android:layout_width="38dp" android:layout_height="38dp">
+        <ImageView android:id="@+id/widget_home_logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/widget_home_fallback" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:background="@drawable/widget_logo_background" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:visibility="gone" />
+      </FrameLayout>
+      <TextView android:id="@+id/widget_home_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:includeFontPadding="false" android:layout_marginTop="4dp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1.55" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
+      <TextView android:id="@+id/widget_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFB567" android:textSize="10sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" />
+      <TextView android:id="@+id/widget_score" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" android:singleLine="true" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="2dp" />
+      <Chronometer android:id="@+id/widget_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FFB567" android:textSize="20sp" android:textStyle="bold" android:singleLine="true" android:includeFontPadding="false" android:visibility="gone" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:paddingStart="2dp" android:paddingEnd="2dp">
+      <FrameLayout android:layout_width="38dp" android:layout_height="38dp">
+        <ImageView android:id="@+id/widget_away_logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/widget_away_fallback" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:background="@drawable/widget_logo_background" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:visibility="gone" />
+      </FrameLayout>
+      <TextView android:id="@+id/widget_away_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:ellipsize="end" android:maxLines="1" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:includeFontPadding="false" android:layout_marginTop="4dp" />
+    </LinearLayout>
+  </LinearLayout>
+  <FrameLayout android:id="@+id/widget_progress_wrap" android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="2dp" android:visibility="gone">
+    <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="match_parent" android:max="90" android:progressTint="#EE3346" android:progressBackgroundTint="#4B444C" android:visibility="gone" />
+    <TextView android:layout_width="1dp" android:layout_height="5dp" android:layout_gravity="center" android:background="#DDFFFFFF" android:importantForAccessibility="no" />
+  </FrameLayout>
 </LinearLayout>

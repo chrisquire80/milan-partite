@@ -35,7 +35,7 @@ object Notifications{
     }
     fun open(c:Context,m:Match?=null):PendingIntent {
         val intent=Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if(m!=null)intent.putExtra("milan_target","match:${m.id}")
+        if(m!=null){intent.putExtra("milan_target","match:${m.id}");intent.data=android.net.Uri.Builder().scheme("milanpartite").authority("match").appendPath(m.source).appendPath(m.id).build()}
         return PendingIntent.getActivity(c,m?.let{("notification:${it.source}:${it.id}").hashCode()}?:0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
     private fun publicVersion(c:Context,channel:String)=NotificationCompat.Builder(c,channel)
@@ -56,6 +56,18 @@ object Notifications{
             .setVisibility(if(hidden)NotificationCompat.VISIBILITY_SECRET else if(surface.publicScore)NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .addAction(0,"Rimuovi diretta",stop).setDeleteIntent(stop)
         if(!surface.publicScore)b.setPublicVersion(publicVersion(c,"live"))
+        if(Build.VERSION.SDK_INT>=36&&surface.progress!=null){
+            b.setStyle(NotificationCompat.ProgressStyle()
+                .setProgressSegments(listOf(
+                    NotificationCompat.ProgressStyle.Segment(45).setColor(android.graphics.Color.rgb(238,51,70)),
+                    NotificationCompat.ProgressStyle.Segment(45).setColor(android.graphics.Color.rgb(238,51,70))))
+                .setProgressPoints(listOf(NotificationCompat.ProgressStyle.Point(45)))
+                .setProgress(surface.progress))
+        }
+        if(surface.publicScore&&m!=null&&!widgetLiveIsStale(snapshot,m,System.currentTimeMillis())){
+            liveCrestPair(m)?.let{b.setLargeIcon(it)}
+        }
+        if(!hidden&&m!=null)b.addAction(0,"Apri partita",open(c,m))
         if(surface.promote)b.setRequestPromotedOngoing(true).setShortCriticalText(surface.chip.orEmpty())
         return b.build()
     }
@@ -118,9 +130,16 @@ object Notifications{
 class MatchPollService:Service(){
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var job:Job?=null
+    @Volatile private var dismissed=false
     override fun onBind(intent:Intent?)=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action=="STOP"){job?.cancel();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY}
+        if(intent?.action=="STOP"){
+            Store(this).withAlertPreferences{
+                dismissed=true;job?.cancel();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+        if(dismissed){stopSelf();return START_NOT_STICKY}
         Notifications.channels(this)
         Store(this).withAlertPreferences{
             ServiceCompat.startForeground(this,Notifications.LIVE,Notifications.ongoing(this,Store(this).snapshot),if(Build.VERSION.SDK_INT>=29)ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
@@ -132,7 +151,7 @@ class MatchPollService:Service(){
                 if(tracked!=null&&s.matches.any{equivalent(it,tracked!!)&&(it.finished||it.status in setOf("CANC","ABD","PST"))}){stopSelf();break}
                 tracked=s.active?:tracked
                 Store(this@MatchPollService).withAlertPreferences{
-                    if(!isActive||Store(this@MatchPollService).noSpoiler)return@withAlertPreferences
+                    if(!isActive||dismissed||Store(this@MatchPollService).noSpoiler)return@withAlertPreferences
                     val notification=Notifications.ongoing(this@MatchPollService,s)
                     getSystemService(NotificationManager::class.java).notify(Notifications.LIVE,notification)
                 }
@@ -234,10 +253,9 @@ class WidgetCrestWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
     override suspend fun doWork():Result{
         val s=Store(applicationContext).snapshot
         val m=s.active?:s.next?:s.recent
-        if(m!=null){
-            listOf(MatchWidget.crestId(m.home,m.homeLogoId),MatchWidget.crestId(m.away,m.awayLogoId))
-                .filter{it>0}.distinct().forEach{TeamCrests.load(applicationContext,it)}
-        }
+        (listOfNotNull(m)+calendarFixtures(s,System.currentTimeMillis())).flatMap{fixture->
+            listOf(MatchWidget.crestId(fixture.home,fixture.homeLogoId),MatchWidget.crestId(fixture.away,fixture.awayLogoId))
+        }.filter{it>0}.distinct().forEach{TeamCrests.load(applicationContext,it)}
         MatchWidget.refresh(applicationContext,requestCrests=false)
         return Result.success()
     }
@@ -253,13 +271,8 @@ class MatchWidget:AppWidgetProvider(){
     override fun onUpdate(c:Context,manager:AppWidgetManager,ids:IntArray){refresh(c);WidgetRefreshWorker.request(c)}
     override fun onAppWidgetOptionsChanged(c:Context,manager:AppWidgetManager,appWidgetId:Int,newOptions:Bundle){refresh(c)}
     companion object{
-        private fun openMatch(c:Context,m:Match?):PendingIntent{
-            val i=Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            if(m!=null)i.putExtra("milan_target","match:${m.id}")
-            return PendingIntent.getActivity(c,44,i,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        }
         fun crestId(name:String,id:Int)=id.takeIf{it>0}?:TeamCrests.idFor(name)?:0
-        private fun badge(v:RemoteViews,team:String,id:Int,logo:Int,fallback:Int,name:Int){
+        internal fun badge(v:RemoteViews,team:String,id:Int,logo:Int,fallback:Int,name:Int){
             val bitmap=if(id>0)TeamCrests.cached(id) else null
             val small=bitmap?.let{
                 val scale=minOf(1f,128f/maxOf(it.width,it.height))
@@ -274,59 +287,93 @@ class MatchWidget:AppWidgetProvider(){
         fun refresh(c:Context,requestCrests:Boolean=true){
             val manager=AppWidgetManager.getInstance(c)
             val ids=manager.getAppWidgetIds(ComponentName(c,MatchWidget::class.java))
-            if(ids.isEmpty())return
-            val store=Store(c);val snap=store.snapshot;val m=snap.active?:snap.next?:snap.recent
-            val now=System.currentTimeMillis()
-            val delta=if(m?.scheduled==true&&m.kickoff>0)m.kickoff-now else 0L
-            val hidden=store.noSpoiler&&m!=null&&!m.scheduled
-            val staleLive=widgetLiveIsStale(snap,m,now)
-            if(delta>0&&m!=null){
-                WidgetRefreshWorker.atKickoff(c,m.kickoff)
-                WidgetClockWorker.at(c,m.kickoff)
-            }
-            if(!hidden&&!staleLive)widgetLiveStaleAt(snap,m)?.let{WidgetClockWorker.at(c,it)}
-            val hid=crestId(m?.home.orEmpty(),m?.homeLogoId?:0)
-            val aid=crestId(m?.away.orEmpty(),m?.awayLogoId?:0)
-            if(requestCrests&&listOf(hid,aid).any{it>0&&TeamCrests.cached(it)==null})WidgetCrestWorker.request(c)
-            val refresh=PendingIntent.getBroadcast(c,45,Intent(c,WidgetRefreshReceiver::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            for(id in ids){
-                val compact=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,110)<105
-                val views=RemoteViews(c.packageName,if(compact)R.layout.match_widget_compact else R.layout.match_widget)
-                val count=delta>0&&delta<86400000L
-                val status=when{
-                    hidden->"NO SPOILER"
-                    staleLive->widgetLastUpdateLabel(snap.updated,now)
-                    m?.live==true->if(m.status=="HT")"INTERVALLO" else m.minute?.let{"● LIVE · $it'"}?:"● LIVE"
-                    m?.finished==true->"FINALE"
-                    m?.scheduled==true&&delta<=0->"IN ATTESA"
-                    m?.scheduled==true&&compact->java.time.Instant.ofEpochMilli(m.kickoff).atZone(java.time.ZoneId.of("Europe/Rome")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
-                    m?.scheduled==true->"AL CALCIO D'INIZIO"
-                    else->"MILAN PARTITE"
+            val squareIds=manager.getAppWidgetIds(ComponentName(c,SquareMatchWidget::class.java))
+            val calendarIds=manager.getAppWidgetIds(ComponentName(c,CalendarMatchWidget::class.java))
+            if(ids.isEmpty()&&squareIds.isEmpty()&&calendarIds.isEmpty())return
+            val store=Store(c)
+            store.withAlertPreferences{
+                val snap=store.snapshot;val m=snap.active?:snap.next?:snap.recent
+                val now=System.currentTimeMillis()
+                val delta=if(m?.scheduled==true&&m.kickoff>0)m.kickoff-now else 0L
+                val hidden=store.noSpoiler&&m!=null&&!m.scheduled
+                val staleLive=widgetLiveIsStale(snap,m,now)
+                if(delta>0&&m!=null){
+                    WidgetRefreshWorker.atKickoff(c,m.kickoff)
+                    WidgetClockWorker.at(c,m.kickoff)
                 }
-                val accent=android.graphics.Color.parseColor(if(m?.live==true&&!hidden&&!staleLive)"#FF526A" else if(m?.scheduled==true||(!hidden&&staleLive))"#FFB567" else "#DDD7DE")
-                views.setTextViewText(R.id.widget_status,status)
-                views.setTextColor(R.id.widget_status,accent)
-                views.setTextColor(R.id.widget_score,if(m?.scheduled==true)accent else android.graphics.Color.WHITE)
-                views.setViewVisibility(R.id.widget_countdown,if(count)android.view.View.VISIBLE else android.view.View.GONE)
-                views.setViewVisibility(R.id.widget_score,if(count)android.view.View.GONE else android.view.View.VISIBLE)
-                views.setChronometerCountDown(R.id.widget_countdown,true)
-                views.setChronometer(R.id.widget_countdown,android.os.SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),null,count)
-                val score=when{
-                    hidden->"•• – ••"
-                    m==null->"—"
-                    m.live||m.finished->m.score
-                    delta>0->widgetCountdown(delta)
-                    m.scheduled->"—"
-                    else->"—"
+                if(!hidden&&!staleLive)widgetLiveStaleAt(snap,m)?.let{WidgetClockWorker.at(c,it)}
+                val hid=crestId(m?.home.orEmpty(),m?.homeLogoId?:0)
+                val aid=crestId(m?.away.orEmpty(),m?.awayLogoId?:0)
+                val upcoming=calendarFixtures(snap,now)
+                val calendarCrests=if(calendarIds.isNotEmpty())upcoming.flatMap{listOf(crestId(it.home,it.homeLogoId),crestId(it.away,it.awayLogoId))} else emptyList()
+                if(requestCrests&&(listOf(hid,aid)+calendarCrests).any{it>0&&TeamCrests.cached(it)==null})WidgetCrestWorker.request(c)
+                upcoming.firstOrNull()?.let{WidgetClockWorker.at(c,it.kickoff)}
+                val refresh=PendingIntent.getBroadcast(c,45,Intent(c,WidgetRefreshReceiver::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                for(id in ids+squareIds){
+                    val square=id in squareIds
+                    val compact=!square&&manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,110)<105
+                    val views=matchWidgetViews(c,snap,m,now,hidden,square,compact,refresh)
+                    manager.updateAppWidget(id,views)
                 }
-                views.setTextViewText(R.id.widget_score,score)
-                badge(views,m?.home.orEmpty(),hid,R.id.widget_home_logo,R.id.widget_home_fallback,R.id.widget_home_name)
-                badge(views,m?.away.orEmpty(),aid,R.id.widget_away_logo,R.id.widget_away_fallback,R.id.widget_away_name)
-                views.setTextViewText(R.id.widget_detail,when{m==null->"Nessuna partita disponibile";staleLive&&!hidden->if(snap.updated<=0L||snap.updated>now)"Ultimo dato noto" else "Ultimo dato noto · ${widgetLastUpdateLabel(snap.updated,now).removePrefix("ULT. ")}";m.live&&!hidden->m.competition;else->"${m.competition} · ${formatDate(m.kickoff)}"})
-                views.setOnClickPendingIntent(R.id.widget_root,openMatch(c,m))
-                views.setOnClickPendingIntent(R.id.widget_refresh,refresh)
-                manager.updateAppWidget(id,views)
+                for(id in calendarIds)manager.updateAppWidget(id,calendarWidgetViews(c,snap,upcoming,now,refresh))
             }
         }
     }
+}
+
+internal fun matchWidgetViews(c:Context,snap:Snapshot,m:Match?,now:Long,hidden:Boolean,square:Boolean,compact:Boolean,refresh:PendingIntent):RemoteViews{
+    val delta=if(m?.scheduled==true&&m.kickoff>0)m.kickoff-now else 0L
+    val staleLive=widgetLiveIsStale(snap,m,now)
+    val hid=MatchWidget.crestId(m?.home.orEmpty(),m?.homeLogoId?:0)
+    val aid=MatchWidget.crestId(m?.away.orEmpty(),m?.awayLogoId?:0)
+    val views=RemoteViews(c.packageName,when{square->R.layout.match_widget_square;compact->R.layout.match_widget_compact;else->R.layout.match_widget})
+    val count=delta>0&&delta<86400000L&&!square
+    val status=when{
+        hidden->"NO SPOILER"
+        staleLive->if(compact)widgetLastUpdateLabel(snap.updated,now) else "ULTIMO DATO"
+        m?.live==true->if(m.status=="HT")"INTERVALLO" else m.minute?.takeIf{it in 0..150}?.let{"● LIVE · $it'"}?:"● LIVE"
+        m?.finished==true->"FINALE"
+        m?.scheduled==true&&m.kickoff<=0->"DATA DA DEFINIRE"
+        m?.scheduled==true&&delta<=0->"IN ATTESA"
+        m?.scheduled==true&&compact->java.time.Instant.ofEpochMilli(m.kickoff).atZone(java.time.ZoneId.of("Europe/Rome")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM · HH:mm"))
+        m?.scheduled==true->"AL CALCIO D'INIZIO"
+        else->"MILAN PARTITE"
+    }
+    val accent=android.graphics.Color.parseColor(if(m?.live==true&&!hidden&&!staleLive)"#FF526A" else if(m?.scheduled==true||(!hidden&&staleLive))"#FFB567" else "#DDD7DE")
+    views.setTextViewText(R.id.widget_status,status)
+    views.setTextColor(R.id.widget_status,accent)
+    views.setTextColor(R.id.widget_score,if(m?.scheduled==true)accent else android.graphics.Color.WHITE)
+    views.setViewVisibility(R.id.widget_countdown,if(count)android.view.View.VISIBLE else android.view.View.GONE)
+    views.setViewVisibility(R.id.widget_score,if(count)android.view.View.GONE else android.view.View.VISIBLE)
+    views.setChronometerCountDown(R.id.widget_countdown,true)
+    views.setChronometer(R.id.widget_countdown,android.os.SystemClock.elapsedRealtime()+delta.coerceAtLeast(0L),null,count)
+    val score=when{
+        hidden->"•• – ••"
+        m==null->"—"
+        m.live||m.finished->m.score
+        delta>0->widgetCountdown(delta)
+        m.scheduled->"—"
+        else->"—"
+    }
+    views.setTextViewText(R.id.widget_score,score)
+    if(square){
+        val rowScores=m!=null&&(m.live||m.finished)
+        views.setViewVisibility(R.id.widget_score,if(rowScores)android.view.View.GONE else android.view.View.VISIBLE)
+        views.setViewVisibility(R.id.square_home_score,if(rowScores)android.view.View.VISIBLE else android.view.View.GONE)
+        views.setViewVisibility(R.id.square_away_score,if(rowScores)android.view.View.VISIBLE else android.view.View.GONE)
+        views.setTextViewText(R.id.square_home_score,if(hidden)"••" else m?.homeGoals?.toString()?:"—")
+        views.setTextViewText(R.id.square_away_score,if(hidden)"••" else m?.awayGoals?.toString()?:"—")
+    }
+    MatchWidget.badge(views,m?.home.orEmpty(),hid,R.id.widget_home_logo,R.id.widget_home_fallback,R.id.widget_home_name)
+    MatchWidget.badge(views,m?.away.orEmpty(),aid,R.id.widget_away_logo,R.id.widget_away_fallback,R.id.widget_away_name)
+    views.setTextViewText(R.id.widget_detail,when{m==null->"Nessuna partita disponibile";staleLive&&!hidden->if(snap.updated<=0L||snap.updated>now)"Ultimo dato noto" else "Ultimo dato noto · ${widgetLastUpdateLabel(snap.updated,now).removePrefix("ULT. ")}";m.live&&!hidden->widgetLastUpdateLabel(snap.updated,now);square&&m.scheduled->formatDate(m.kickoff);else->"${m.competition} · ${formatDate(m.kickoff)}"})
+    if(!compact){
+        val progress=observedMatchProgress(snap,m,now,hidden)
+        views.setViewVisibility(R.id.widget_progress_wrap,if(progress!=null)android.view.View.VISIBLE else android.view.View.GONE)
+        views.setViewVisibility(R.id.widget_progress,if(progress!=null)android.view.View.VISIBLE else android.view.View.GONE)
+        views.setProgressBar(R.id.widget_progress,90,progress?:0,false)
+    }
+    views.setOnClickPendingIntent(R.id.widget_root,Notifications.open(c,if(hidden)null else m))
+    views.setOnClickPendingIntent(R.id.widget_refresh,refresh)
+    return views
 }

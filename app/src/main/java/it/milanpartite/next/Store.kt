@@ -32,6 +32,7 @@ class Store(context:Context){
                 app.getSystemService(android.app.NotificationManager::class.java).cancelAll()
                 app.stopService(android.content.Intent(app,MatchPollService::class.java))
             }
+            runCatching{MatchWidget.refresh(app,requestCrests=false)}
             Unit
         }}
     var reminder:Int get()=p.getInt("reminder",30)
