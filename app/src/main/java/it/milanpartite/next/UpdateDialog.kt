@@ -27,7 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 /** A single dialog for automatic discovery, Home, and manual Settings entry. The scroll area
  * includes every action so large fonts/small displays never hide install or dismissal. */
 @Composable internal fun MilanUpdateDialog(
-    update:AppUpdate,transfer:UpdateTransfer,confirmed:Boolean,otherTransferBusy:Boolean,
+    update:AppUpdate,transfer:UpdateTransfer,confirmed:Boolean,otherTransferBusy:Boolean,checking:Boolean,checkError:String?,
     onDownload:()->Unit,onInstall:()->Unit,onCancel:()->Unit,onRecheck:()->Unit,onSkip:()->Unit,onLater:()->Unit
 ){
     val red=MilanReadableRed;val panel=MilanPanel;val fg=Color(0xFFF4F4F6);val muted=Color(0xFFB7BBC5)
@@ -62,6 +62,8 @@ import androidx.compose.ui.window.DialogProperties
                 // Release text is bounded by the catalog and rendered as plain text, never HTML/links.
                 Column(Modifier.heightIn(max=170.dp).verticalScroll(rememberScrollState())){Text(update.notes.ifBlank{"Note di rilascio non disponibili."},fontSize=14.sp,color=muted,lineHeight=20.sp)}
                 HorizontalDivider(color=Color(0xFF393B43))
+                if(checking)Text("Controllo aggiornamenti…",color=muted,fontSize=13.sp,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+                else if(!checkError.isNullOrBlank())Text(checkError,color=Color(0xFFF0B56D),fontSize=13.sp,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
                 when(transfer.stage){
                     UpdateTransferStage.DOWNLOADING->{
                         Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -76,7 +78,7 @@ import androidx.compose.ui.window.DialogProperties
                         Text("Download completato",color=fg,fontWeight=FontWeight.Bold,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
                         Text("Firma, checksum SHA-256, pacchetto e versione verificati. Verranno ricontrollati prima dell’installazione.",color=muted,fontSize=13.sp)
                         if(confirmed)Button(onClick=onInstall,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(15.dp)){Text("Installa aggiornamento",fontWeight=FontWeight.Bold)}
-                        else OutlinedButton(onClick=onRecheck,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Controlla di nuovo prima di installare")}
+                        else OutlinedButton(onClick=onRecheck,enabled=!checking,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Controlla di nuovo prima di installare")}
                     }
                     UpdateTransferStage.INSTALLING->{
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -87,10 +89,10 @@ import androidx.compose.ui.window.DialogProperties
                     }
                     UpdateTransferStage.ERROR,UpdateTransferStage.IDLE->{
                         if(transfer.stage==UpdateTransferStage.ERROR)Text(transfer.error,color=Color(0xFFF0B56D),fontSize=14.sp,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
-                        else Text(if(confirmed)"Pronto per il download" else "Disponibilità da verificare",color=fg,fontWeight=FontWeight.Bold)
+                        else Text(if(otherTransferBusy)"Un altro download è in corso" else if(confirmed)"Pronto per il download" else "Disponibilità da verificare",color=fg,fontWeight=FontWeight.Bold)
                         if(confirmed)Button(onClick=onDownload,enabled=!otherTransferBusy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(15.dp)){
                             Text(if(transfer.stage==UpdateTransferStage.ERROR)"Riprova download" else "Scarica aggiornamento",fontWeight=FontWeight.Bold)
-                        }else OutlinedButton(onClick=onRecheck,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Controlla aggiornamenti")}
+                        }else OutlinedButton(onClick=onRecheck,enabled=!checking,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Controlla aggiornamenti")}
                         Text("Firma e SHA-256 verificati prima di installare.",color=muted,fontSize=12.sp)
                     }
                 }

@@ -22,20 +22,22 @@ object UpdateMonitor {
     private val notificationLock=Any()
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences("milan_update_state",Context.MODE_PRIVATE)
     fun enabled(c:Context)=prefs(c).getBoolean("automatic",true)
-    fun setEnabled(c:Context,enabled:Boolean)=synchronized(notificationLock){
+    fun setEnabled(c:Context,enabled:Boolean):Unit=synchronized(notificationLock){
         prefs(c).edit().putBoolean("automatic",enabled).apply()
         if(!enabled)c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
     }
     fun lastSuccess(c:Context)=prefs(c).getLong("last_success",0)
     fun fresh(c:Context):Boolean{
         val p=prefs(c)
-        return !p.getBoolean("check_invalid",false)&&freshUpdateCheck(System.currentTimeMillis(),lastSuccess(c),p.getLong("last_attempt",0),p.getInt("checked_build",0),BuildConfig.VERSION_CODE)
+        if(p.getBoolean("check_invalid",false)||!freshUpdateCheck(System.currentTimeMillis(),lastSuccess(c),p.getLong("last_attempt",0),p.getInt("checked_build",0),BuildConfig.VERSION_CODE))return false
+        val raw=p.getString("available",null)?:return true
+        return runCatching{UpdateCatalog.fromCache(JSONObject(raw),BuildConfig.VERSION_CODE.toLong(),BuildConfig.APPLICATION_ID.endsWith(".test"))!=null}.getOrDefault(false)
     }
     private fun dismissals(c:Context):UpdateDismissals{
         val p=prefs(c)
         return UpdateDismissals(p.getLong("skipped_code",0),p.getLong("snoozed_code",0),p.getLong("snoozed_until",0))
     }
-    fun allowsAutomatic(c:Context,u:AppUpdate)=enabled(c)&&fresh(c)&&dismissals(c).allows(u.code,System.currentTimeMillis(),false)
+    fun allowsAutomatic(c:Context,u:AppUpdate)=enabled(c)&&confirmed(c,u)&&dismissals(c).allows(u.code,System.currentTimeMillis(),false)
     fun skip(c:Context,u:AppUpdate)=synchronized(notificationLock){
         prefs(c).edit().putLong("skipped_code",u.code).apply()
         c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)

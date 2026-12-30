@@ -224,7 +224,7 @@ private fun MilanApp(activity:MainActivity){
     dialogUpdate?.let{u->
         val transfer=if(updateJob.update?.identity==u.identity)updateJob.transfer else UpdateTransfer()
         MilanUpdateDialog(u,transfer,UpdateMonitor.confirmed(activity,u)&&!updateChecking,
-            updateJob.transfer.busy&&updateJob.update?.identity!=u.identity,
+            updateJob.transfer.busy&&updateJob.update?.identity!=u.identity,updateChecking,updateError,
             onDownload={UpdateSession.download(activity,u)},onInstall={UpdateSession.requestInstall(activity,u){message=it}},
             onCancel={UpdateSession.cancelOrDiscard(u)},onRecheck={checkAppUpdate(true)},
             onSkip={UpdateMonitor.skip(activity,u);UpdateSession.cancelOrDiscard(u);displayedUpdate=null;dialogIdentity=null},
