@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -112,6 +113,13 @@ private fun MilanApp(activity:MainActivity){
         onDispose{activity.lifecycle.removeObserver(observer)}
     }
     var pendingUpdate by remember{mutableStateOf(UpdateMonitor.cached(activity))}
+    var updateChecking by remember{mutableStateOf(false)}
+    var updateError by remember{mutableStateOf<String?>(null)}
+    var lastUpdateCheck by remember{mutableLongStateOf(UpdateMonitor.lastSuccess(activity))}
+    var dialogIdentity by rememberSaveable{mutableStateOf<String?>(null)}
+    var displayedUpdate by remember{mutableStateOf<AppUpdate?>(null)}
+    var shownInForeground by rememberSaveable{mutableLongStateOf(0L)}
+    val updateJob by UpdateSession.state.collectAsState()
     var snap by remember{mutableStateOf(store.snapshot)}
     var tab by remember{mutableStateOf("Home")}
     var selected by remember{mutableStateOf<Match?>(null)}
@@ -128,6 +136,28 @@ private fun MilanApp(activity:MainActivity){
             busy=true
             try{snap=Repository.refresh(activity,force=force);if(!silent&&snap.note.isNotBlank())message=snap.note}
             finally{busy=false}
+        }
+    }
+    fun openUpdate(u:AppUpdate){
+        displayedUpdate=u;dialogIdentity=u.identity;shownInForeground=u.code
+    }
+    fun checkAppUpdate(force:Boolean=true){
+        if(updateChecking)return
+        scope.launch{
+            updateChecking=true;updateError=null
+            try{
+                pendingUpdate=UpdateMonitor.check(activity,force=force);lastUpdateCheck=UpdateMonitor.lastSuccess(activity)
+                if(force){
+                    val found=pendingUpdate
+                    if(found!=null&&activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))openUpdate(found)
+                    else if(found==null){displayedUpdate=null;dialogIdentity=null}
+                }
+            }catch(e:Exception){
+                if(e is CancellationException)throw e
+                pendingUpdate=null
+                updateError="Controllo aggiornamenti non riuscito. Riprova."
+                if(force)message=updateError.orEmpty()
+            }finally{updateChecking=false}
         }
     }
     fun spoiler(v:Boolean){
@@ -154,12 +184,24 @@ private fun MilanApp(activity:MainActivity){
     BackHandler(selected!=null){selected=null;revealed=false}
     LaunchedEffect(Unit){
         refresh()
-        launch{runCatching{UpdateMonitor.check(activity,force=false)}}
-        while(isActive){delay(3000);pendingUpdate=UpdateMonitor.cached(activity);if(!busy){val cached=store.snapshot;if(cached.updated>snap.updated)snap=cached}}
+        checkAppUpdate(false)
+        while(isActive){delay(3000)
+            if(!updateChecking){
+                pendingUpdate=UpdateMonitor.cached(activity)
+                val checked=UpdateMonitor.lastSuccess(activity)
+                if(UpdateMonitor.fresh(activity)&&checked>=lastUpdateCheck)updateError=null
+                lastUpdateCheck=checked
+            }
+            if(!busy){val cached=store.snapshot;if(cached.updated>snap.updated)snap=cached}
+        }
     }
     LaunchedEffect(activity.launchTarget){
         val target=activity.launchTarget?:return@LaunchedEffect
-        if(target=="updates"){selected=null;tab="Altro";revealed=false}
+        if(target=="updates"){
+            selected=null;tab="Altro";revealed=false
+            val found=UpdateMonitor.cached(activity)
+            if(found!=null)openUpdate(found)else checkAppUpdate(true)
+        }
         else if(target.startsWith("match:")){
             tab="Home";revealed=false
             selected=store.snapshot.matches.firstOrNull{it.id==target.removePrefix("match:")}
@@ -168,6 +210,26 @@ private fun MilanApp(activity:MainActivity){
     }
     LaunchedEffect(message){if(message.isNotBlank()){snackbar.showSnackbar(message);message=""}}
     val scroll=remember(tab,selected?.id){ScrollState(0)}
+    LaunchedEffect(visibleSince){if(visibleSince==0L)shownInForeground=0L}
+    // Auto-open only while safely at the idle Home screen, never during a live match,
+    // navigation, scroll, background work or an in-progress update.
+    val safeUpdateHome=tab=="Home"&&selected==null&&snap.active==null&&(snap.next?.kickoff?:Long.MAX_VALUE)>System.currentTimeMillis()+30*60000&&!busy&&!updateChecking&&scroll.value==0&&!scroll.isScrollInProgress&&dialogIdentity==null&&!updateJob.transfer.busy
+    LaunchedEffect(visibleSince,pendingUpdate,safeUpdateHome){
+        val u=pendingUpdate?:return@LaunchedEffect
+        if(activity.launchTarget==null&&autoOfferUpdate(UpdateMonitor.allowsAutomatic(activity,u),visibleSince>0L,safeUpdateHome,UpdateMonitor.fresh(activity),shownInForeground==u.code))openUpdate(u)
+    }
+    val dialogUpdate=displayedUpdate?.takeIf{it.identity==dialogIdentity}
+        ?:updateJob.update?.takeIf{it.identity==dialogIdentity}
+        ?:pendingUpdate?.takeIf{it.identity==dialogIdentity}
+    dialogUpdate?.let{u->
+        val transfer=if(updateJob.update?.identity==u.identity)updateJob.transfer else UpdateTransfer()
+        MilanUpdateDialog(u,transfer,UpdateMonitor.confirmed(activity,u)&&!updateChecking,
+            updateJob.transfer.busy&&updateJob.update?.identity!=u.identity,
+            onDownload={UpdateSession.download(activity,u)},onInstall={UpdateSession.requestInstall(activity,u){message=it}},
+            onCancel={UpdateSession.cancelOrDiscard(u)},onRecheck={checkAppUpdate(true)},
+            onSkip={UpdateMonitor.skip(activity,u);UpdateSession.cancelOrDiscard(u);displayedUpdate=null;dialogIdentity=null},
+            onLater={UpdateMonitor.later(activity,u);displayedUpdate=null;dialogIdentity=null})
+    }
     Scaffold(containerColor=Bg,snackbarHost={SnackbarHost(snackbar)},topBar={
         Column(Modifier.fillMaxWidth().background(Bg).statusBarsPadding()){
             Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
@@ -203,9 +265,9 @@ private fun MilanApp(activity:MainActivity){
                 DetailView(activity,chosen,noSpoiler&&!revealed,snap,if(noSpoiler)0L else visibleSince,onReveal={revealed=true},onCalendar={calendar(chosen)},onRefreshMatch={force->refresh(force,silent=!force)})
             }else when(tab){
                 "Home"->{
-                    pendingUpdate?.let{u->
-                        Surface(onClick={tab="Altro"},shape=RoundedCornerShape(12.dp),color=Green.copy(alpha=.10f),border=BorderStroke(1.dp,Green.copy(alpha=.4f)),modifier=Modifier.fillMaxWidth()){
-                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Refresh,null,tint=Green,modifier=Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Text("Nuova versione ${u.version} disponibile",color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp,modifier=Modifier.weight(1f));Icon(Icons.Default.KeyboardArrowRight,null,tint=Green)}
+                    pendingUpdate?.takeIf{UpdateMonitor.allowsAutomatic(activity,it)}?.let{u->
+                        Surface(onClick={openUpdate(u)},shape=RoundedCornerShape(12.dp),color=Green.copy(alpha=.10f),border=BorderStroke(1.dp,Green.copy(alpha=.4f)),modifier=Modifier.fillMaxWidth()){
+                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Refresh,null,tint=Green,modifier=Modifier.size(20.dp));Spacer(Modifier.width(10.dp));Text("Nuova versione ${u.displayVersion} disponibile",color=White,fontWeight=FontWeight.SemiBold,fontSize=13.sp,modifier=Modifier.weight(1f));Icon(Icons.Default.KeyboardArrowRight,null,tint=Green)}
                         }
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -334,7 +396,7 @@ private fun MilanApp(activity:MainActivity){
                     }
                     TelegramSettings(store){message=it}
                 }
-                else->{Heading("Impostazioni");SettingsView(activity,store,onSaved={refresh(true)},onRestored={noSpoiler=store.noSpoiler;revealed=false;MatchWidget.refresh(activity);Reminder.schedule(activity,snap.next)},notify={message=it})}
+                else->{Heading("Impostazioni");SettingsView(activity,store,pendingUpdate,updateJob,updateChecking,lastUpdateCheck,updateError,onCheckUpdate={checkAppUpdate(true)},onOpenUpdate={openUpdate(it)},onSaved={refresh(true)},onRestored={noSpoiler=store.noSpoiler;revealed=false;MatchWidget.refresh(activity);Reminder.schedule(activity,snap.next)},notify={message=it})}
             }
         }
     }
@@ -915,62 +977,32 @@ private fun detailStatusColor(freshness:DetailFreshness)=when(freshness){
         }
     }
 }
-@Composable private fun SettingsView(c:MainActivity,s:Store,onSaved:()->Unit,onRestored:()->Unit,notify:(String)->Unit){
+@Composable private fun SettingsView(c:MainActivity,s:Store,available:AppUpdate?,updateJob:UpdateSession.Snapshot,checking:Boolean,lastCheck:Long,updateError:String?,onCheckUpdate:()->Unit,onOpenUpdate:(AppUpdate)->Unit,onSaved:()->Unit,onRestored:()->Unit,notify:(String)->Unit){
     var api by remember{mutableStateOf(s.secret("football"))};var secondary by remember{mutableStateOf(s.secret("secondary"))};var feed by remember{mutableStateOf(s.feed)}
     val scope=rememberCoroutineScope()
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{c.contentResolver.openOutputStream(uri)!!.use{it.write(s.backup().toString(2).toByteArray())}}.onSuccess{notify("Backup salvato senza segreti")}.onFailure{notify("Backup non riuscito")}}
     val restore=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val content=c.contentResolver.openInputStream(uri)!!.use{val b=ByteArray(65537);val out=java.io.ByteArrayOutputStream();while(out.size()<b.size){val n=it.read(b,0,minOf(8192,b.size-out.size()));if(n<0)break;out.write(b,0,n)};require(out.size()<=65536);out.toByteArray()};s.restore(JSONObject(content.toString(Charsets.UTF_8)));onRestored()}.onSuccess{notify("Preferenze ripristinate")}.onFailure{notify("File di backup non valido")}}
-    var available by remember{mutableStateOf(UpdateMonitor.cached(c))}
     var autoCheck by remember{mutableStateOf(UpdateMonitor.enabled(c))}
-    var lastCheck by remember{mutableLongStateOf(UpdateMonitor.lastSuccess(c))}
-    var downloaded by remember{mutableStateOf<java.io.File?>(null)}
-    var busyText by remember{mutableStateOf<String?>(null)}
-    var updateError by remember{mutableStateOf<String?>(null)}
     var showNews by remember{mutableStateOf(false)}
-    val updating=busyText!=null
-    LaunchedEffect(Unit){
-        while(isActive){
-            delay(3000)
-            if(busyText==null){
-                available=UpdateMonitor.cached(c)
-                val checked=UpdateMonitor.lastSuccess(c)
-                if(checked>lastCheck)updateError=null
-                lastCheck=checked
-            }
-        }
-    }
     Section("Aggiornamento app"){
         Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
             Text("Versione installata",color=Muted,fontSize=12.sp)
             Text(BuildConfig.VERSION_NAME,color=White,fontWeight=FontWeight.Bold,fontSize=18.sp)
         }
-        val display=updateDisplay(available?.version,lastCheck,updateError,busyText)
+        val status=when{
+            checking->"Controllo aggiornamenti…"
+            updateJob.transfer.stage==UpdateTransferStage.DOWNLOADING->"Scaricamento in corso · ${updateJob.transfer.progress}%"
+            updateJob.transfer.stage==UpdateTransferStage.INSTALLING->"Ultima verifica dell’APK…"
+            else->null
+        }
+        val display=updateDisplay(available?.displayVersion,if(UpdateMonitor.fresh(c))lastCheck else 0,updateError,status)
         UpdateStatusPanel(display)
-        Button(onClick={scope.launch{
-            busyText="Controllo aggiornamenti…";updateError=null
-            try{
-                downloaded=null;available=UpdateMonitor.check(c,force=true);lastCheck=UpdateMonitor.lastSuccess(c)
-            }catch(e:Exception){
-                if(e is CancellationException)throw e
-                updateError="Controllo aggiornamenti non riuscito. Riprova."
-            }finally{busyText=null}
-        }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Controlla aggiornamenti")}
+        Button(onClick=onCheckUpdate,enabled=!checking,modifier=Modifier.fillMaxWidth()){Text("Controlla aggiornamenti")}
         available?.let{u->
-            Button(onClick={scope.launch{
-                busyText="Preparazione aggiornamento…";updateError=null
-                try{
-                    if(!c.packageManager.canRequestPackageInstalls()){
-                        c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:${c.packageName}")))
-                        notify("Consenti l’installazione da Milan Partite, poi riprova.")
-                    }else{
-                        val file=downloaded?:withContext(Dispatchers.IO){AppUpdates.download(c,u)}
-                        downloaded=file;AppUpdates.install(c,file,u)
-                    }
-                }catch(e:Exception){
-                    if(e is CancellationException)throw e
-                    updateError=if(e is ApiFailure)e.message?.takeIf{it.isNotBlank()}?:"Installazione non riuscita" else "Installazione non riuscita"
-                }finally{busyText=null}
-            }},enabled=!updating,modifier=Modifier.fillMaxWidth()){Text("Aggiorna")}
+            Button(onClick={onOpenUpdate(u)},enabled=!checking,modifier=Modifier.fillMaxWidth()){Text("Dettagli aggiornamento")}
+        }
+        updateJob.update?.takeIf{it.identity!=available?.identity}?.let{u->
+            OutlinedButton(onClick={onOpenUpdate(u)},enabled=!checking,modifier=Modifier.fillMaxWidth()){Text("Stato download ${u.displayVersion}")}
         }
         OutlinedButton(onClick={showNews=true},modifier=Modifier.fillMaxWidth()){Text("Novità")}
         HorizontalDivider(color=Line)
@@ -980,7 +1012,7 @@ private fun detailStatusColor(freshness:DetailFreshness)=when(freshness){
         }
         Text(if(lastCheck>0)"Ultimo controllo riuscito · ${formatDate(lastCheck)}" else "Nessun controllo riuscito",color=Muted,fontSize=12.sp)
         Text("Controllo all’avvio e periodico, senza download automatico.",color=Muted,fontSize=12.sp)
-        Text("Il controllo include le versioni di collaudo compatibili. Il file viene verificato prima dell’installazione; Android chiederà conferma.",color=Muted,fontSize=13.sp)
+        Text("Il controllo include le versioni di collaudo compatibili. Puoi rimandare per 24 ore o saltare una sola versione. Il controllo manuale resta sempre disponibile. Download e installazione richiedono due azioni esplicite.",color=Muted,fontSize=13.sp)
     }
     if(showNews)ChangelogDialog(onDismiss={showNews=false})
     Section("Fonti dati"){
