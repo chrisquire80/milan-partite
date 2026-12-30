@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.FileProvider
 import org.json.JSONArray
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -15,6 +16,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
+
+internal class UpdateOfficialUnconfirmed(message:String):Exception(message)
 
 object AppUpdates {
     private const val endpoint="https://api.github.com/repos/chrisquire80/milan-partite/releases?per_page=50"
@@ -129,8 +132,12 @@ object AppUpdates {
         // Re-resolve the official release on every explicit installation tap. A cached or
         // previously verified APK cannot authorize an install if the release was withdrawn,
         // replaced, superseded or its checksum changed. Fail closed on network errors.
-        if(!sameCurrentUpdateForInstall(update,check()))throw ApiFailure(400,"Versione non più confermata su GitHub. Controlla di nuovo.")
-        checkSidecar(update,cancel);cancel()
+        try{
+            if(!sameCurrentUpdateForInstall(update,check()))throw ApiFailure(400,"Versione non più confermata su GitHub. Controlla di nuovo.")
+            checkSidecar(update,cancel)
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){throw UpdateOfficialUnconfirmed(if(e is ApiFailure)e.message.orEmpty().ifBlank{"Versione non confermata da GitHub. Controlla di nuovo."} else "Impossibile confermare la versione su GitHub. Controlla di nuovo.")}
+        cancel()
         val before=stamp(context,staged.file)
         if(before.bytes!=update.bytes)throw ApiFailure(400,"Dimensione APK non valida")
         val hash=MessageDigest.getInstance("SHA-256");var count=0L

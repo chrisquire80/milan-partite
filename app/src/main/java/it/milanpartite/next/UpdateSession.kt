@@ -23,7 +23,7 @@ internal object UpdateSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var staged:AppUpdates.StagedApk?=null
     private var operation:Job?=null
-    private fun message(e:Exception,fallback:String)=if(e is ApiFailure)e.message?.takeIf{it.isNotBlank()}?:fallback else fallback
+    private fun message(e:Exception,fallback:String)=if(e is ApiFailure||e is UpdateOfficialUnconfirmed)e.message?.takeIf{it.isNotBlank()}?:fallback else fallback
     fun download(context:Context,u:AppUpdate){
         val current=mutable.value.transfer
         if(current.busy||current.canInstall(u.identity))return
@@ -104,8 +104,9 @@ internal object UpdateSession {
             catch(e:Exception){
                 val now=mutable.value
                 if(now.update?.identity==u.identity&&now.transfer.generation==generation){
+                    if(e is UpdateOfficialUnconfirmed)UpdateMonitor.invalidateCandidate(app,u)
                     staged?.discard();staged=null
-                    mutable.value=now.copy(transfer=now.transfer.fail(generation,message(e,"Verifica finale o installazione non riuscita. Scarica di nuovo.")))
+                    mutable.value=now.copy(transfer=now.transfer.fail(generation,message(e,"Verifica finale o installazione non riuscita. Controlla di nuovo.")))
                 }
             }
         }

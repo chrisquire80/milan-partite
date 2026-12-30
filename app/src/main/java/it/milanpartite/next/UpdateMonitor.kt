@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** GitHub checks are independent of the football provider quota. Never downloads/install automatically. */
@@ -40,6 +41,16 @@ object UpdateMonitor {
     fun cached(c:Context):AppUpdate?=view(c).update
     fun confirmed(c:Context,u:AppUpdate)=view(c).update?.identity==u.identity
     private fun cancelNotice(c:Context)=synchronized(notificationLock){c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)}
+    /** A failed explicit install verification cannot leave the same cached release eligible.
+     * Do not invalidate a different candidate that a concurrent check has just confirmed. */
+    fun invalidateCandidate(c:Context,u:AppUpdate):Unit=synchronized(notificationLock){
+        val raw=prefs(c).all["available"] as? String
+        val cached=runCatching{raw?.let{UpdateCatalog.fromCache(JSONObject(it),BuildConfig.VERSION_CODE.toLong(),BuildConfig.APPLICATION_ID.endsWith(".test"))}}.getOrNull()
+        if(cached?.identity==u.identity){
+            prefs(c).edit().putBoolean("check_invalid",true).apply()
+            c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+        }
+    }
     suspend fun check(c:Context,force:Boolean=false):AppUpdate?=withContext(Dispatchers.IO){
         lock.withLock{
             val p=prefs(c);val now=System.currentTimeMillis();val before=view(c)
@@ -52,12 +63,14 @@ object UpdateMonitor {
             val attempt=p.edit().putInt("checked_build",BuildConfig.VERSION_CODE).putLong("last_attempt",now)
             // While a check is in flight or failed, do not treat an old cache as confirmed.
             attempt.putBoolean("check_invalid",true)
-            attempt.apply()
+            synchronized(notificationLock){attempt.apply()}
             val found=try{AppUpdates.check()}catch(e:Exception){cancelNotice(c);throw e}
-            val e=p.edit().putLong("last_success",System.currentTimeMillis()).putBoolean("check_invalid",false)
-            if(found==null)e.remove("available")
-            else e.putString("available",found.json().toString())
-            e.apply()
+            synchronized(notificationLock){
+                val e=p.edit().putLong("last_success",System.currentTimeMillis()).putBoolean("check_invalid",false)
+                if(found==null)e.remove("available")
+                else e.putString("available",found.json().toString())
+                e.apply()
+            }
             if(found==null)cancelNotice(c)
             else if(!force&&enabled(c))notifyNew(c,found)
             found

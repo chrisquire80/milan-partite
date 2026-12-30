@@ -52,4 +52,12 @@ class UpdateMonitorDialogTest {
         prefs.edit().putBoolean("check_invalid",true).commit()
         assertFalse(UpdateMonitor.allowsAutomatic(context,u));assertFalse(UpdateMonitor.confirmed(context,u));assertNull(UpdateMonitor.cached(context))
     }
+    @Test fun failedFinalRecheckInvalidatesOnlyTheSameCachedOffer(){
+        val u=update(BuildConfig.VERSION_CODE.toLong()+1);confirmed(u)
+        UpdateMonitor.invalidateCandidate(context,u)
+        assertFalse(UpdateMonitor.fresh(context));assertNull(UpdateMonitor.cached(context))
+        val newer=update(u.code+1);confirmed(newer)
+        UpdateMonitor.invalidateCandidate(context,u)
+        assertEquals(newer.identity,UpdateMonitor.cached(context)?.identity)
+    }
 }
