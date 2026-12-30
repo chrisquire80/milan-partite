@@ -31,7 +31,7 @@ import androidx.compose.ui.window.DialogProperties
     onDownload:()->Unit,onInstall:()->Unit,onCancel:()->Unit,onRecheck:()->Unit,onSkip:()->Unit,onLater:()->Unit
 ){
     val red=MilanReadableRed;val panel=MilanPanel;val fg=Color(0xFFF4F4F6);val muted=Color(0xFFB7BBC5)
-    val busy=transfer.stage==UpdateTransferStage.INSTALLING
+    val busy=transfer.stage==UpdateTransferStage.INSTALLING||transfer.stage==UpdateTransferStage.HANDOFF
     Dialog(onDismissRequest={if(!busy)onLater()},properties=DialogProperties(dismissOnBackPress=!busy,dismissOnClickOutside=false,usePlatformDefaultWidth=false)){
         Surface(modifier=Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=24.dp).widthIn(max=480.dp),
             shape=RoundedCornerShape(28.dp),color=Color(0xFF202229),border=BorderStroke(1.dp,Color(0xFF393B43))){
@@ -43,7 +43,7 @@ import androidx.compose.ui.window.DialogProperties
                         Text("Milan Partite",color=fg,fontWeight=FontWeight.Bold,fontSize=16.sp)
                     }
                 }
-                Text("Una nuova versione è disponibile.",color=fg,fontWeight=FontWeight.Bold,fontSize=27.sp,lineHeight=32.sp,modifier=Modifier.semantics{heading()})
+                Text(if(confirmed)"Una nuova versione è disponibile." else "Aggiornamento da verificare.",color=fg,fontWeight=FontWeight.Bold,fontSize=27.sp,lineHeight=32.sp,modifier=Modifier.semantics{heading()})
                 Surface(shape=RoundedCornerShape(16.dp),color=panel,border=BorderStroke(1.dp,Color(0xFF393B43))){
                     BoxWithConstraints(Modifier.fillMaxWidth().padding(13.dp)){
                         val stacked=maxWidth<260.dp||LocalDensity.current.fontScale>1.15f
@@ -85,6 +85,11 @@ import androidx.compose.ui.window.DialogProperties
                             CircularProgressIndicator(Modifier.size(20.dp),color=red,strokeWidth=2.dp)
                             Text("Ultima verifica dell’APK…",color=fg,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
                         }
+                        Button(onClick={},enabled=false,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Installa aggiornamento")}
+                    }
+                    UpdateTransferStage.HANDOFF->{
+                        Text("Installazione aperta in Android",color=fg,fontWeight=FontWeight.Bold,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+                        Text("Attendi il ritorno dalla finestra di installazione.",color=muted,fontSize=13.sp)
                         Button(onClick={},enabled=false,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Installa aggiornamento")}
                     }
                     UpdateTransferStage.ERROR,UpdateTransferStage.IDLE->{

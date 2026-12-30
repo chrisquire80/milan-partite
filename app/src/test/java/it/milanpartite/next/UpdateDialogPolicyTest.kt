@@ -94,4 +94,57 @@ class UpdateDialogPolicyTest {
         assertNull(UpdateCatalog.fromCache(u.json(),20021,false))
         assertNull(UpdateCatalog.fromCache(u.json(),20022,true))
     }
+    @Test fun installationMustResolveTheCurrentExactOfficialCandidate(){
+        val u=UpdateCatalog.newest(release(),20021,true)!!
+        assertTrue(sameCurrentUpdateForInstall(u,u.copy(notes="Updated notes")))
+        assertFalse(sameCurrentUpdateForInstall(u,null))
+        assertFalse(sameCurrentUpdateForInstall(u,u.copy(sha256="c".repeat(64))))
+        assertFalse(sameCurrentUpdateForInstall(u,u.copy(sidecarSha256="d".repeat(64))))
+        assertFalse(sameCurrentUpdateForInstall(u,u.copy(sidecarBytes=u.sidecarBytes+1)))
+        assertFalse(sameCurrentUpdateForInstall(u,u.copy(code=u.code+1)))
+    }
+    @Test fun returningFromBackgroundDoesNotRestoreOldInstallAuthorization(){
+        val stamp=UpdateFileStamp(100,123,"inode-1")
+        val auth=InstallAuthorization("a",stamp,1000L,7L)
+        // Still resumed when async verification returns, but a different epoch means a fresh tap is mandatory.
+        assertFalse(auth.consume("a",stamp,1001L,true,9L))
+        assertFalse(auth.consume("a",stamp,1002L,true,7L))
+        assertTrue(InstallAuthorization("a",stamp,1000L,9L).consume("a",stamp,1001L,true,9L))
+    }
+    @Test fun autoPromptRequiresFreshConfirmedKnownFixtureOutsideLiveWindow(){
+        val now=100_000_000L;val foreground=now-20_000L
+        fun fixture(kickoff:Long,status:String="NS")=Match("m","Serie A",kickoff,"Milan","Opponent",null,null,status,null)
+        val safe=Snapshot(listOf(fixture(now+40*60_000L)),now-1000L,"LiveScore MCP")
+        assertTrue(safeFixtureUpdatePrompt(safe,now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(stale=true),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(Snapshot(),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(updated=foreground-1),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(updated=now+1),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(updated=now-600_000L),now,now-900_000L))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(source=""),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(matches=listOf(fixture(now+30*60_000L))),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(matches=listOf(fixture(0))),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(matches=listOf(fixture(now-10*60_000L,"1H"))),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(matches=listOf(fixture(now-10*60_000L,"UNKNOWN"))),now,foreground))
+        assertFalse(safeFixtureUpdatePrompt(safe.copy(matches=listOf(fixture(now-24*60*60_000L,"FT"))),now,foreground))
+    }
+    @Test fun installerHandoffIsBusyUntilActualAndroidResult(){
+        val initial=UpdateTransfer().start("a");val ready=initial.ready(initial.generation)
+        val handingOff=ready.installing().handoff()
+        assertEquals(UpdateTransferStage.HANDOFF,handingOff.stage);assertTrue(handingOff.busy);assertFalse(handingOff.canInstall("a"))
+        assertEquals(handingOff,handingOff.start("b"));assertEquals(handingOff,handingOff.returnToReady());assertEquals(handingOff,handingOff.cancel())
+        assertTrue(handingOff.installerReturned().canInstall("a"));assertEquals(ready,ready.installerReturned())
+    }
+    @Test fun onePreferenceSnapshotCarriesTheExactOfferAndFreshness(){
+        val u=UpdateCatalog.newest(release(),20021,true)!!;val now=1_000_000L
+        val all=mapOf("checked_build" to 20021,"last_success" to now-1,"last_attempt" to now-2,"available" to u.json().toString())
+        val good=updatePreferenceView(all,now,20021,true)
+        assertTrue(good.fresh);assertEquals(u.identity,good.update?.identity);assertTrue(good.allowsAutomatic(u,now))
+        assertFalse(good.allowsAutomatic(u.copy(sha256="c".repeat(64)),now))
+        val bad=updatePreferenceView(all+mapOf("check_invalid" to true),now,20021,true)
+        assertFalse(bad.fresh);assertNull(bad.update);assertFalse(bad.allowsAutomatic(u,now))
+        assertFalse(updatePreferenceView(all+mapOf("available" to "corrupt"),now,20021,true).fresh)
+        val current=updatePreferenceView(all.minus("available"),now,20021,true)
+        assertTrue(current.fresh);assertNull(current.update)
+    }
 }

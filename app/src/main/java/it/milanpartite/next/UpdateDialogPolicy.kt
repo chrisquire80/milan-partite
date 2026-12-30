@@ -74,21 +74,43 @@ internal data class UpdateDismissals(val skippedCode:Long=0,val snoozedCode:Long
 internal fun autoOfferUpdate(enabled:Boolean,foreground:Boolean,safeHome:Boolean,fresh:Boolean,shown:Boolean)=
     enabled&&foreground&&safeHome&&fresh&&!shown
 
-internal enum class UpdateTransferStage{IDLE,DOWNLOADING,READY,INSTALLING,ERROR}
+/** A popup must be safe with respect to the actual fixture observation. A missing, old,
+ * stale, future-dated or unconfirmed schedule is not evidence that no match is active. */
+internal fun safeFixtureUpdatePrompt(snapshot:Snapshot,now:Long,foregroundSince:Long):Boolean{
+    if(foregroundSince<=0||snapshot.stale||snapshot.source.isBlank()||snapshot.updated<foregroundSince||snapshot.updated>now||now-snapshot.updated>5*60_000L||snapshot.matches.isEmpty())return false
+    val upcoming=snapshot.matches.filter{!it.finished&&it.status !in setOf("CANC","ABD","PST","CANCELLED","POSTPONED")}
+    if(upcoming.any{it.live||it.kickoff<=0||it.kickoff in (now-6*3600000L)..(now+30*60_000L)})return false
+    return upcoming.any{it.scheduled&&it.kickoff>now+30*60_000L}
+}
+internal data class UpdatePreferenceView(val enabled:Boolean,val fresh:Boolean,val update:AppUpdate?,val lastSuccess:Long,val lastAttempt:Long,val checkedBuild:Int,val notifiedCode:Long,val dismissals:UpdateDismissals){
+    fun allowsAutomatic(u:AppUpdate,now:Long)=enabled&&fresh&&update?.identity==u.identity&&dismissals.allows(u.code,now,false)
+}
+internal fun updatePreferenceView(all:Map<String,*>,now:Long,build:Int,testChannel:Boolean):UpdatePreferenceView{
+    fun number(k:String)=(all[k] as? Number)?.toLong()?:0L
+    val success=number("last_success");val attempt=number("last_attempt");val checked=number("checked_build").toInt()
+    val timestampFresh=all["check_invalid"]!=true&&freshUpdateCheck(now,success,attempt,checked,build)
+    val update=if(timestampFresh)runCatching{(all["available"] as? String)?.let{UpdateCatalog.fromCache(JSONObject(it),build.toLong(),testChannel)}}.getOrNull()else null
+    val fresh=timestampFresh&&(!all.containsKey("available")||update!=null)
+    return UpdatePreferenceView(all["automatic"]==null||all["automatic"]==true,fresh,if(fresh)update else null,success,attempt,checked,number("notified_code"),UpdateDismissals(number("skipped_code"),number("snoozed_code"),number("snoozed_until")))
+}
+internal enum class UpdateTransferStage{IDLE,DOWNLOADING,READY,INSTALLING,HANDOFF,ERROR}
 internal data class UpdateTransfer(val key:String="",val generation:Long=0,val stage:UpdateTransferStage=UpdateTransferStage.IDLE,val progress:Int=0,val error:String=""){
-    val busy get()=stage==UpdateTransferStage.DOWNLOADING||stage==UpdateTransferStage.INSTALLING
+    val busy get()=stage==UpdateTransferStage.DOWNLOADING||stage==UpdateTransferStage.INSTALLING||stage==UpdateTransferStage.HANDOFF
     fun start(key:String)=if(busy)this else UpdateTransfer(key,generation+1,UpdateTransferStage.DOWNLOADING)
     fun advance(id:Long,percent:Int)=if(id==generation&&stage==UpdateTransferStage.DOWNLOADING)copy(progress=percent.coerceIn(progress,99)) else this
     fun ready(id:Long)=if(id==generation&&stage==UpdateTransferStage.DOWNLOADING)copy(stage=UpdateTransferStage.READY,progress=100) else this
     fun fail(id:Long,message:String)=if(id==generation&&busy)copy(stage=UpdateTransferStage.ERROR,error=message,progress=0) else this
-    fun cancel()=UpdateTransfer(generation=generation+1)
+    fun cancel()=if(stage==UpdateTransferStage.HANDOFF)this else UpdateTransfer(generation=generation+1)
     fun canInstall(key:String)=this.key==key&&stage==UpdateTransferStage.READY
     fun installing()=if(stage==UpdateTransferStage.READY)copy(stage=UpdateTransferStage.INSTALLING)else this
     fun returnToReady()=if(stage==UpdateTransferStage.INSTALLING)copy(stage=UpdateTransferStage.READY)else this
+    fun handoff()=if(stage==UpdateTransferStage.INSTALLING)copy(stage=UpdateTransferStage.HANDOFF)else this
+    fun installerReturned()=if(stage==UpdateTransferStage.HANDOFF)copy(stage=UpdateTransferStage.READY)else this
 }
 internal data class UpdateFileStamp(val bytes:Long,val modified:Long,val fileKey:String)
-internal class InstallAuthorization(private val key:String,private val stamp:UpdateFileStamp,private val issuedAt:Long){
+internal fun sameCurrentUpdateForInstall(requested:AppUpdate,official:AppUpdate?)=official?.identity==requested.identity
+internal class InstallAuthorization(private val key:String,private val stamp:UpdateFileStamp,private val issuedAt:Long,private val epoch:Long=0L){
     private val consumed=AtomicBoolean(false)
-    fun consume(key:String,stamp:UpdateFileStamp,now:Long,foreground:Boolean):Boolean=
-        consumed.compareAndSet(false,true)&&foreground&&this.key==key&&this.stamp==stamp&&now>=issuedAt&&now-issuedAt<15000L
+    fun consume(key:String,stamp:UpdateFileStamp,now:Long,foreground:Boolean,currentEpoch:Long=0L):Boolean=
+        consumed.compareAndSet(false,true)&&foreground&&epoch==currentEpoch&&this.key==key&&this.stamp==stamp&&now>=issuedAt&&now-issuedAt<15000L
 }

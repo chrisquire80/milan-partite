@@ -81,6 +81,14 @@ fun formatDate(time:Long)=if(time<=0)"Data da definire" else Instant.ofEpochMill
 private fun localStatus(m:Match)=when{m.live->m.minute?.let{"$it' · "+if(m.status=="HT")"Intervallo" else "Live"}?:"Diretta";m.finished->"Finale";m.scheduled->formatDate(m.kickoff);m.status=="PST"->"Rinviata";m.status=="CANC"->"Annullata";else->m.status}
 
 class MainActivity:ComponentActivity(){
+    // Every pause invalidates a prior install click, even when the same Activity resumes
+    // before the asynchronous integrity check completes. Rotation invalidates the old instance.
+    internal var updateForegroundEpoch=0L
+        private set
+    private val updateInstaller=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){UpdateSession.installerReturned()}
+    internal fun launchUpdateInstaller(intent:Intent){updateInstaller.launch(intent)}
+    override fun onResume(){super.onResume();updateForegroundEpoch++}
+    override fun onPause(){updateForegroundEpoch++;super.onPause()}
     var launchTarget by mutableStateOf<String?>(null)
         private set
     fun consumeTarget(){launchTarget=null}
@@ -192,7 +200,7 @@ private fun MilanApp(activity:MainActivity){
                 if(UpdateMonitor.fresh(activity)&&checked>=lastUpdateCheck)updateError=null
                 lastUpdateCheck=checked
             }
-            if(!busy){val cached=store.snapshot;if(cached.updated>snap.updated)snap=cached}
+            if(!busy){val cached=store.snapshot;if(cached.updated>=snap.updated)snap=cached}
         }
     }
     LaunchedEffect(activity.launchTarget){
@@ -213,22 +221,36 @@ private fun MilanApp(activity:MainActivity){
     LaunchedEffect(visibleSince){if(visibleSince==0L)shownInForeground=0L}
     // Auto-open only while safely at the idle Home screen, never during a live match,
     // navigation, scroll, background work or an in-progress update.
-    val safeUpdateHome=tab=="Home"&&selected==null&&snap.active==null&&(snap.next?.kickoff?:Long.MAX_VALUE)>System.currentTimeMillis()+30*60000&&!busy&&!updateChecking&&scroll.value==0&&!scroll.isScrollInProgress&&dialogIdentity==null&&!updateJob.transfer.busy
+    val safeUpdateHome=tab=="Home"&&selected==null&&safeFixtureUpdatePrompt(snap,System.currentTimeMillis(),visibleSince)&&!busy&&!updateChecking&&scroll.value==0&&!scroll.isScrollInProgress&&dialogIdentity==null&&!updateJob.transfer.busy
     LaunchedEffect(visibleSince,pendingUpdate,safeUpdateHome){
         val u=pendingUpdate?:return@LaunchedEffect
-        if(activity.launchTarget==null&&autoOfferUpdate(UpdateMonitor.allowsAutomatic(activity,u),visibleSince>0L,safeUpdateHome,UpdateMonitor.fresh(activity),shownInForeground==u.code))openUpdate(u)
+        val confirmedOffer=UpdateMonitor.allowsAutomatic(activity,u)
+        if(activity.launchTarget==null&&autoOfferUpdate(confirmedOffer,visibleSince>0L,safeUpdateHome,confirmedOffer,shownInForeground==u.code))openUpdate(u)
     }
     val dialogUpdate=displayedUpdate?.takeIf{it.identity==dialogIdentity}
         ?:updateJob.update?.takeIf{it.identity==dialogIdentity}
         ?:pendingUpdate?.takeIf{it.identity==dialogIdentity}
+    LaunchedEffect(dialogIdentity,dialogUpdate,updateChecking){
+        if(dialogIdentity!=null&&dialogUpdate==null&&!updateChecking)dialogIdentity=null
+    }
     dialogUpdate?.let{u->
         val transfer=if(updateJob.update?.identity==u.identity)updateJob.transfer else UpdateTransfer()
         MilanUpdateDialog(u,transfer,UpdateMonitor.confirmed(activity,u)&&!updateChecking,
             updateJob.transfer.busy&&updateJob.update?.identity!=u.identity,updateChecking,updateError,
             onDownload={UpdateSession.download(activity,u)},onInstall={UpdateSession.requestInstall(activity,u){message=it}},
             onCancel={UpdateSession.cancelOrDiscard(u)},onRecheck={checkAppUpdate(true)},
-            onSkip={UpdateMonitor.skip(activity,u);UpdateSession.cancelOrDiscard(u);displayedUpdate=null;dialogIdentity=null},
-            onLater={UpdateMonitor.later(activity,u);displayedUpdate=null;dialogIdentity=null})
+            onSkip={
+                val state=UpdateSession.state.value
+                if(state.update?.identity!=u.identity||state.transfer.stage !in setOf(UpdateTransferStage.INSTALLING,UpdateTransferStage.HANDOFF)){
+                    UpdateMonitor.skip(activity,u);UpdateSession.cancelOrDiscard(u);displayedUpdate=null;dialogIdentity=null
+                }
+            },
+            onLater={
+                val state=UpdateSession.state.value
+                if(state.update?.identity!=u.identity||state.transfer.stage !in setOf(UpdateTransferStage.INSTALLING,UpdateTransferStage.HANDOFF)){
+                    UpdateMonitor.later(activity,u);displayedUpdate=null;dialogIdentity=null
+                }
+            })
     }
     Scaffold(containerColor=Bg,snackbarHost={SnackbarHost(snackbar)},topBar={
         Column(Modifier.fillMaxWidth().background(Bg).statusBarsPadding()){

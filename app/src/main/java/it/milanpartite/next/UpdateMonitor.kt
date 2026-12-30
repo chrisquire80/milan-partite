@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** GitHub checks are independent of the football provider quota. Never downloads/install automatically. */
@@ -26,18 +25,10 @@ object UpdateMonitor {
         prefs(c).edit().putBoolean("automatic",enabled).apply()
         if(!enabled)c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
     }
-    fun lastSuccess(c:Context)=prefs(c).getLong("last_success",0)
-    fun fresh(c:Context):Boolean{
-        val p=prefs(c)
-        if(p.getBoolean("check_invalid",false)||!freshUpdateCheck(System.currentTimeMillis(),lastSuccess(c),p.getLong("last_attempt",0),p.getInt("checked_build",0),BuildConfig.VERSION_CODE))return false
-        val raw=p.getString("available",null)?:return true
-        return runCatching{UpdateCatalog.fromCache(JSONObject(raw),BuildConfig.VERSION_CODE.toLong(),BuildConfig.APPLICATION_ID.endsWith(".test"))!=null}.getOrDefault(false)
-    }
-    private fun dismissals(c:Context):UpdateDismissals{
-        val p=prefs(c)
-        return UpdateDismissals(p.getLong("skipped_code",0),p.getLong("snoozed_code",0),p.getLong("snoozed_until",0))
-    }
-    fun allowsAutomatic(c:Context,u:AppUpdate)=enabled(c)&&confirmed(c,u)&&dismissals(c).allows(u.code,System.currentTimeMillis(),false)
+    private fun view(c:Context)=updatePreferenceView(prefs(c).all,System.currentTimeMillis(),BuildConfig.VERSION_CODE,BuildConfig.APPLICATION_ID.endsWith(".test"))
+    fun lastSuccess(c:Context)=view(c).lastSuccess
+    fun fresh(c:Context)=view(c).fresh
+    fun allowsAutomatic(c:Context,u:AppUpdate)=view(c).allowsAutomatic(u,System.currentTimeMillis())
     fun skip(c:Context,u:AppUpdate)=synchronized(notificationLock){
         prefs(c).edit().putLong("skipped_code",u.code).apply()
         c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
@@ -46,39 +37,37 @@ object UpdateMonitor {
         prefs(c).edit().putLong("snoozed_code",u.code).putLong("snoozed_until",System.currentTimeMillis()+UPDATE_SNOOZE_MS).apply()
         c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
     }
-    fun cached(c:Context):AppUpdate?=runCatching{
-        if(!fresh(c))return null
-        val raw=prefs(c).getString("available",null)?:return null
-        UpdateCatalog.fromCache(JSONObject(raw),BuildConfig.VERSION_CODE.toLong(),BuildConfig.APPLICATION_ID.endsWith(".test"))
-    }.getOrNull()
-    fun confirmed(c:Context,u:AppUpdate)=cached(c)?.identity==u.identity
+    fun cached(c:Context):AppUpdate?=view(c).update
+    fun confirmed(c:Context,u:AppUpdate)=view(c).update?.identity==u.identity
+    private fun cancelNotice(c:Context)=synchronized(notificationLock){c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)}
     suspend fun check(c:Context,force:Boolean=false):AppUpdate?=withContext(Dispatchers.IO){
         lock.withLock{
-            val p=prefs(c);val now=System.currentTimeMillis()
-            if(!force&&!enabled(c))return@withLock cached(c)
-            if(!force&&p.getInt("checked_build",0)==BuildConfig.VERSION_CODE&&(fresh(c)||now-p.getLong("last_attempt",0) in 0L until 15*60000L)){
-                val saved=cached(c)
-                if(saved!=null)notifyNew(c,saved)
+            val p=prefs(c);val now=System.currentTimeMillis();val before=view(c)
+            if(!force&&!before.enabled)return@withLock before.update
+            if(!force&&before.checkedBuild==BuildConfig.VERSION_CODE&&(before.fresh||now-before.lastAttempt in 0L until 15*60000L)){
+                val saved=before.update
+                if(saved!=null)notifyNew(c,saved) else cancelNotice(c)
                 return@withLock saved
             }
             val attempt=p.edit().putInt("checked_build",BuildConfig.VERSION_CODE).putLong("last_attempt",now)
             // While a check is in flight or failed, do not treat an old cache as confirmed.
             attempt.putBoolean("check_invalid",true)
             attempt.apply()
-            val found=AppUpdates.check()
+            val found=try{AppUpdates.check()}catch(e:Exception){cancelNotice(c);throw e}
             val e=p.edit().putLong("last_success",System.currentTimeMillis()).putBoolean("check_invalid",false)
             if(found==null)e.remove("available")
             else e.putString("available",found.json().toString())
             e.apply()
-            if(found==null)c.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+            if(found==null)cancelNotice(c)
             else if(!force&&enabled(c))notifyNew(c,found)
             found
         }
     }
     private fun notifyNew(c:Context,u:AppUpdate)=synchronized(notificationLock){
-        if(!allowsAutomatic(c,u)||!confirmed(c,u)||!Notifications.allowed(c))return@synchronized
+        val confirmed=view(c)
+        if(!confirmed.allowsAutomatic(u,System.currentTimeMillis())||!Notifications.allowed(c))return@synchronized
         val p=prefs(c)
-        if(p.getLong("notified_code",0)>=u.code)return@synchronized
+        if(confirmed.notifiedCode>=u.code)return@synchronized
         val manager=c.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Aggiornamenti app",NotificationManager.IMPORTANCE_DEFAULT))
         if(manager.getNotificationChannel(CHANNEL)?.importance==NotificationManager.IMPORTANCE_NONE)return@synchronized

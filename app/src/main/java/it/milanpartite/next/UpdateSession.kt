@@ -64,9 +64,13 @@ internal object UpdateSession {
     }
     fun cancelOrDiscard(u:AppUpdate){
         val old=mutable.value
-        if(old.update?.identity!=u.identity||old.transfer.stage==UpdateTransferStage.INSTALLING)return
+        if(old.update?.identity!=u.identity||(old.transfer.stage==UpdateTransferStage.INSTALLING||old.transfer.stage==UpdateTransferStage.HANDOFF))return
         mutable.value=Snapshot(transfer=old.transfer.cancel())
         operation?.cancel();operation=null;staged?.discard();staged=null
+    }
+    fun installerReturned(){
+        val old=mutable.value
+        mutable.value=old.copy(transfer=old.transfer.installerReturned())
     }
     fun requestInstall(activity:MainActivity,u:AppUpdate,notify:(String)->Unit){
         val old=mutable.value;val file=staged?:return
@@ -82,18 +86,20 @@ internal object UpdateSession {
             return
         }
         val next=old.transfer.installing();mutable.value=old.copy(transfer=next)
-        val generation=next.generation;val app=activity.applicationContext
+        val generation=next.generation;val app=activity.applicationContext;val foregroundEpoch=activity.updateForegroundEpoch
         operation=scope.launch{
             try{
-                val authorization=withContext(Dispatchers.IO){val coroutine=currentCoroutineContext();AppUpdates.prepareInstall(app,file,u){coroutine.ensureActive()}}
+                val authorization=withContext(Dispatchers.IO){val coroutine=currentCoroutineContext();AppUpdates.prepareInstall(app,file,u,foregroundEpoch){coroutine.ensureActive()}}
                 val now=mutable.value
                 if(now.update?.identity!=u.identity||now.transfer.generation!=generation||now.transfer.stage!=UpdateTransferStage.INSTALLING)return@launch
                 // No delayed installer after rotation/background. Another explicit click is necessary.
-                if(!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)||activity.isFinishing||activity.isDestroyed||!UpdateMonitor.confirmed(app,u)){
+                if(activity.updateForegroundEpoch!=foregroundEpoch||!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)||activity.isFinishing||activity.isDestroyed||!UpdateMonitor.confirmed(app,u)){
                     mutable.value=now.copy(transfer=now.transfer.returnToReady());return@launch
                 }
-                AppUpdates.launchInstaller(activity,file,u,authorization,true)
-                mutable.value=now.copy(transfer=now.transfer.returnToReady())
+                // Keep the URI and file alive, and block duplicate install, until Android's
+                // ActivityResult callback actually returns; a pause/resume alone is not enough.
+                mutable.value=now.copy(transfer=now.transfer.handoff())
+                AppUpdates.launchInstaller(activity,file,u,authorization,true,activity.updateForegroundEpoch,activity::launchUpdateInstaller)
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
                 val now=mutable.value

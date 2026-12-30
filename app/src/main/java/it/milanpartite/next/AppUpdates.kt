@@ -124,8 +124,13 @@ object AppUpdates {
     }
     // Called on IO only after an explicit install click. Rehash and recheck identity/signers;
     // the resulting one-use authorization is bound to the exact staged APK and expires promptly.
-    internal fun prepareInstall(context:Context,staged:StagedApk,update:AppUpdate,cancel:()->Unit):InstallAuthorization{
-        metadata(update);require(staged.update.identity==update.identity)
+    internal fun prepareInstall(context:Context,staged:StagedApk,update:AppUpdate,foregroundEpoch:Long,cancel:()->Unit):InstallAuthorization{
+        metadata(update);require(staged.update.identity==update.identity);cancel()
+        // Re-resolve the official release on every explicit installation tap. A cached or
+        // previously verified APK cannot authorize an install if the release was withdrawn,
+        // replaced, superseded or its checksum changed. Fail closed on network errors.
+        if(!sameCurrentUpdateForInstall(update,check()))throw ApiFailure(400,"Versione non più confermata su GitHub. Controlla di nuovo.")
+        checkSidecar(update,cancel);cancel()
         val before=stamp(context,staged.file)
         if(before.bytes!=update.bytes)throw ApiFailure(400,"Dimensione APK non valida")
         val hash=MessageDigest.getInstance("SHA-256");var count=0L
@@ -133,14 +138,14 @@ object AppUpdates {
         if(count!=update.bytes||hash.hex()!=update.sha256)throw ApiFailure(400,"Verifica integrità APK non riuscita")
         verifyPackage(context,staged.file,update);cancel()
         if(stamp(context,staged.file)!=before)throw ApiFailure(400,"APK cambiato durante la verifica")
-        return InstallAuthorization(update.identity,before,SystemClock.elapsedRealtime())
+        return InstallAuthorization(update.identity,before,SystemClock.elapsedRealtime(),foregroundEpoch)
     }
-    internal fun launchInstaller(context:Context,staged:StagedApk,update:AppUpdate,authorization:InstallAuthorization,foreground:Boolean){
+    internal fun launchInstaller(context:Context,staged:StagedApk,update:AppUpdate,authorization:InstallAuthorization,foreground:Boolean,currentEpoch:Long,launch:(Intent)->Unit){
         require(staged.update.identity==update.identity&&context.packageManager.canRequestPackageInstalls())
-        if(!authorization.consume(update.identity,stamp(context,staged.file),SystemClock.elapsedRealtime(),foreground))
+        if(!authorization.consume(update.identity,stamp(context,staged.file),SystemClock.elapsedRealtime(),foreground,currentEpoch))
             throw ApiFailure(400,"Verifica scaduta. Riprova l’installazione.")
         val uri=FileProvider.getUriForFile(context,"${context.packageName}.updates",staged.file)
-        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+        launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 }
