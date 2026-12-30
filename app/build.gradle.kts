@@ -15,8 +15,8 @@ android {
         applicationId = "it.milanpartite.next"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20021
-        versionName = "2.0.21"
+        versionCode = 20022
+        versionName = "2.0.22"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

@@ -75,7 +75,7 @@ Statistics (home - away):
             val suffix=if(test)"-test" else ""
             val tag="android-v$v$suffix"
             val name="milan-partite-$v$suffix.apk"
-            return JSONObject().put("tag_name",tag).put("prerelease",test).put("assets",org.json.JSONArray().put(JSONObject().put("name",name).put("browser_download_url","https://github.com/chrisquire80/milan-partite/releases/download/$tag/$name").put("digest",digest).put("size",100)))
+            return JSONObject().put("tag_name",tag).put("prerelease",test).put("assets",org.json.JSONArray().put(JSONObject().put("name",name).put("browser_download_url","https://github.com/chrisquire80/milan-partite/releases/download/$tag/$name").put("digest",digest).put("size",100)).put(JSONObject().put("name","SHA256SUMS.txt").put("browser_download_url","https://github.com/chrisquire80/milan-partite/releases/download/$tag/SHA256SUMS.txt").put("digest",digest).put("size",96)))
         }
         val rows=org.json.JSONArray().put(release("2.0.3",true)).put(release("2.0.5",true)).put(release("2.1.0",false))
         assertEquals("2.0.5",UpdateCatalog.newest(rows,20004,true)?.version)
